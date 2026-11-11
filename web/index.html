@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WikiTimeline</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand">
+    <img src="icon.svg" alt="" width="28" height="28">
+    <div>
+      <h1>WikiTimeline</h1>
+      <p id="dataset-summary" class="dataset-summary">Loading the timeline…</p>
+    </div>
+  </div>
+  <form id="jump-form" class="jump-form" autocomplete="off">
+    <label for="jump-input" class="visually-hidden">Jump to a year or date</label>
+    <input id="jump-input" type="text" placeholder="Jump to 1942, 4 June 1942, 44 BCE, 66 million years ago">
+    <button type="submit">Go</button>
+  </form>
+  <div class="filter-search">
+    <label for="filter-input" class="visually-hidden">Filter by topic, person, period or larger event</label>
+    <input id="filter-input" type="search" placeholder="Filter: World War II, Churchill, Space…" aria-controls="filter-results" aria-expanded="false">
+    <div id="filter-results" class="filter-results" role="listbox" hidden></div>
+  </div>
+</header>
+
+<nav class="view-bar" aria-label="Views and filters">
+  <div class="quick-views">
+    <button type="button" data-view="all">Big Bang to now</button>
+    <button type="button" data-view="earth">Earth's history</button>
+    <button type="button" data-view="human">Human history</button>
+    <button type="button" data-view="ww2">1939–1945</button>
+  </div>
+  <div id="active-filters" class="active-filters"></div>
+  <div class="view-status">
+    <span id="view-range"></span>
+    <span id="in-view-count"></span>
+    <span id="loading-indicator" class="loading-indicator" hidden>Loading…</span>
+  </div>
+</nav>
+
+<main class="timeline-shell">
+  <div id="stage" class="stage" tabindex="0" aria-label="Timeline. Drag to pan, scroll or pinch to zoom.">
+    <div id="span-layer" class="span-layer"></div>
+    <div id="point-layer" class="point-layer"></div>
+    <div id="axis" class="axis"></div>
+    <div id="empty-message" class="empty-message" hidden></div>
+  </div>
+  <aside id="detail-panel" class="detail-panel" hidden aria-live="polite">
+    <button type="button" id="detail-close" class="detail-close" aria-label="Close details">×</button>
+    <div id="detail-content"></div>
+  </aside>
+</main>
+
+<footer class="bottom-bar">
+  <p>
+    Event dates and relationships come from <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a>
+    (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>).
+    Event text comes from the Events sections of English <a href="https://en.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a>
+    year pages (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>);
+    every event links to its source page and revision. WikiTimeline is an independent project and is not affiliated with the Wikimedia Foundation.
+  </p>
+  <p id="sync-status" class="sync-status"></p>
+</footer>
+<script src="calendar.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,511 @@
+import gzip
+import json
+import mimetypes
+import sqlite3
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import database, sync, timescale
+from .classify import PERIOD_TOPICS, TOPIC_ORDER
+
+WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
+MAX_BUCKETS = 80
+MAX_PER_BUCKET = 20
+MAX_SPANS = 60
+LICENSE_LINKS = {
+    "CC0-1.0": ("Wikidata, CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/"),
+    "CC-BY-SA-4.0": ("Wikipedia, CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/"),
+}
+
+
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+}
+
+
+class BadRequest(Exception):
+    pass
+
+
+def number_param(params, name, default=None):
+    values = params.get(name)
+    if not values or values[0] == "":
+        if default is None:
+            raise BadRequest(f"missing parameter {name}")
+        return default
+    try:
+        return float(values[0])
+    except ValueError:
+        raise BadRequest(f"parameter {name} must be a number")
+
+
+def text_param(params, name):
+    values = params.get(name)
+    if not values:
+        return None
+    value = values[0].strip()
+    return value or None
+
+
+def like_pattern(text):
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def build_filters(connection, params):
+    clauses = []
+    bonus_terms = []
+    arguments = {}
+    topic = text_param(params, "topic")
+    if topic:
+        clauses.append("EXISTS (SELECT 1 FROM event_topics ft WHERE ft.event_id = e.id AND ft.topic = :topic)")
+        bonus_terms.append("CASE WHEN e.primary_topic = :topic THEN 6 ELSE 0 END")
+        arguments["topic"] = topic
+    person = text_param(params, "person")
+    if person:
+        clauses.append("EXISTS (SELECT 1 FROM event_people fp WHERE fp.event_id = e.id AND fp.person_qid = :person)")
+        bonus_terms.append(
+            "COALESCE((SELECT MAX(CASE fp.role WHEN 'subject' THEN 14 WHEN 'participant' THEN 8 ELSE 2 END) "
+            "FROM event_people fp WHERE fp.event_id = e.id AND fp.person_qid = :person), 0)"
+        )
+        arguments["person"] = person
+    parent = text_param(params, "parent")
+    if parent:
+        clauses.append(
+            "(e.subject_qid = :parent AND e.kind IN ('span', 'point', 'beginning', 'ending', 'formation', 'dissolution') "
+            "OR EXISTS (SELECT 1 FROM event_parents fe WHERE fe.event_id = e.id AND fe.parent_qid = :parent))"
+        )
+        bonus_terms.append(
+            "CASE WHEN e.subject_qid = :parent THEN 40 ELSE COALESCE((SELECT MAX(CASE fe.depth WHEN 1 THEN 12 WHEN 2 THEN 8 ELSE 4 END) "
+            "FROM event_parents fe WHERE fe.event_id = e.id AND fe.parent_qid = :parent), 0) END"
+        )
+        arguments["parent"] = parent
+    period = text_param(params, "period")
+    if period:
+        row = connection.execute("SELECT start_day, end_day FROM events WHERE id = ?", (period,)).fetchone()
+        if row is None:
+            raise BadRequest("unknown period")
+        clauses.append("e.end_day >= :period_start AND e.start_day <= :period_end")
+        arguments["period_start"] = row["start_day"]
+        arguments["period_end"] = row["end_day"]
+    where = "".join(f" AND {clause}" for clause in clauses)
+    bonus = " + ".join(bonus_terms) if bonus_terms else "0"
+    return where, bonus, arguments
+
+
+def date_label(row):
+    start = database.row_to_date(row, "start")
+    end = database.row_to_date(row, "end")
+    return timescale.format_range(start, end)
+
+
+def summarize(row):
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "start": row["start_day"],
+        "end": row["end_day"],
+        "span": bool(row["is_span"]),
+        "kind": row["kind"],
+        "topic": row["primary_topic"],
+        "score": round(row["rank_score"], 2),
+        "date": date_label(row),
+    }
+
+
+SUMMARY_COLUMNS = (
+    "e.id, e.title, e.kind, e.is_span, e.start_day, e.end_day, e.primary_topic, e.calendar, "
+    "e.start_year, e.start_month, e.start_dom, e.start_precision, e.end_year, e.end_month, e.end_dom, e.end_precision"
+)
+
+
+def events_in_view(connection, params):
+    view_start = int(number_param(params, "start"))
+    view_end = int(number_param(params, "end"))
+    if view_end <= view_start:
+        raise BadRequest("end must be after start")
+    buckets = int(min(MAX_BUCKETS, max(1, number_param(params, "buckets", 24))))
+    per_bucket = int(min(MAX_PER_BUCKET, max(1, number_param(params, "per", 6))))
+    view_length = float(view_end - view_start)
+    minimum_span = max(1, int(view_length * 0.012))
+    where, bonus, arguments = build_filters(connection, params)
+    arguments.update({
+        "view_start": view_start,
+        "view_end": view_end,
+        "view_length": view_length,
+        "buckets": buckets,
+        "per_bucket": per_bucket,
+        "minimum_span": minimum_span,
+    })
+    point_sql = f"""
+        WITH candidates AS (
+            SELECT {SUMMARY_COLUMNS}, e.base_score + {bonus} AS rank_score,
+                   CAST((e.start_day - :view_start) * :buckets / :view_length AS INTEGER) AS bucket
+            FROM events e
+            WHERE e.duplicate_of IS NULL
+              AND e.start_day BETWEEN :view_start AND :view_end
+              AND (e.is_span = 0 OR e.end_day - e.start_day < :minimum_span)
+              {where}
+        )
+        SELECT * FROM (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY rank_score DESC, id) AS bucket_rank FROM candidates
+        ) WHERE bucket_rank <= :per_bucket
+        ORDER BY rank_score DESC
+    """
+    span_sql = f"""
+        SELECT {SUMMARY_COLUMNS}, e.base_score + {bonus} AS rank_score
+        FROM events e
+        WHERE e.duplicate_of IS NULL AND e.is_span = 1
+          AND e.start_day <= :view_end AND e.end_day >= :view_start
+          AND e.end_day - e.start_day >= :minimum_span
+          {where}
+        ORDER BY rank_score DESC, e.id
+        LIMIT {MAX_SPANS}
+    """
+    count_sql = f"""
+        SELECT COUNT(*) FROM events e
+        WHERE e.duplicate_of IS NULL AND e.start_day <= :view_end AND e.end_day >= :view_start {where}
+    """
+    points = [summarize(row) for row in connection.execute(point_sql, arguments)]
+    spans = [summarize(row) for row in connection.execute(span_sql, arguments)]
+    count_arguments = dict(arguments)
+    count_arguments["view_start"] = int(number_param(params, "count_start", view_start))
+    count_arguments["view_end"] = int(number_param(params, "count_end", view_end))
+    in_view = connection.execute(count_sql, count_arguments).fetchone()[0]
+    return {"points": points, "spans": spans, "inView": in_view}
+
+
+def entity_link(entities_row):
+    if entities_row is None:
+        return None
+    title = entities_row["enwiki_title"]
+    return {
+        "qid": entities_row["qid"],
+        "label": entities_row["label"] or entities_row["qid"],
+        "wikipedia": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_")) if title else None,
+        "wikidata": f"https://www.wikidata.org/wiki/{entities_row['qid']}",
+    }
+
+
+def event_detail(connection, params):
+    event_id = text_param(params, "id")
+    if not event_id:
+        raise BadRequest("missing id")
+    row = connection.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+    if row is None:
+        return None
+
+    def entity(qid):
+        return connection.execute("SELECT * FROM entities WHERE qid = ?", (qid,)).fetchone()
+
+    people = []
+    for person in connection.execute(
+        "SELECT person_qid, role FROM event_people WHERE event_id = ? ORDER BY CASE role WHEN 'subject' THEN 0 WHEN 'participant' THEN 1 ELSE 2 END",
+        (event_id,),
+    ):
+        link = entity_link(entity(person["person_qid"]))
+        if link:
+            link["role"] = person["role"]
+            people.append(link)
+    parents = []
+    for parent in connection.execute("SELECT parent_qid, depth, via FROM event_parents WHERE event_id = ? ORDER BY depth", (event_id,)):
+        link = entity_link(entity(parent["parent_qid"]))
+        if link:
+            link["depth"] = parent["depth"]
+            link["via"] = parent["via"]
+            parents.append(link)
+    related = []
+    for linked in connection.execute(
+        "SELECT qid, role FROM event_links WHERE event_id = ? AND role IN ('mentioned', 'object') ORDER BY position", (event_id,)
+    ):
+        link = entity_link(entity(linked["qid"]))
+        if link and all(person["qid"] != link["qid"] for person in people):
+            related.append(link)
+    topics = [topic["topic"] for topic in connection.execute(
+        "SELECT topic FROM event_topics WHERE event_id = ? ORDER BY is_primary DESC, topic", (event_id,)
+    )]
+    also_described = []
+    for duplicate in connection.execute("SELECT * FROM events WHERE duplicate_of = ?", (event_id,)):
+        also_described.append({
+            "id": duplicate["id"],
+            "text": duplicate["description"],
+            "source": duplicate["source_url"],
+            "permanent": duplicate["article_url"],
+            "page": duplicate["source_key"].split(":", 1)[1],
+            "license": "CC-BY-SA-4.0",
+        })
+    subject = entity_link(entity(row["subject_qid"])) if row["subject_qid"] else None
+    license_name, license_url = LICENSE_LINKS.get(row["description_license"], ("", ""))
+    is_year_entry = row["source_key"].startswith("enwiki:")
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "date": date_label(row),
+        "span": bool(row["is_span"]),
+        "start": row["start_day"],
+        "end": row["end_day"],
+        "kind": row["kind"],
+        "description": row["description"],
+        "license": {"name": license_name, "url": license_url},
+        "sourceName": f"Wikipedia: {row['source_key'].split(':', 1)[1]}" if is_year_entry else f"Wikidata: {row['subject_qid']}",
+        "sourceUrl": row["source_url"],
+        "permanentUrl": row["article_url"] if is_year_entry else None,
+        "articleUrl": None if is_year_entry else row["article_url"],
+        "section": row["source_section"],
+        "revision": row["source_revision"],
+        "subject": subject,
+        "people": people,
+        "parents": parents,
+        "related": related[:12],
+        "topics": topics,
+        "alsoDescribed": also_described,
+        "score": row["base_score"],
+        "calendar": row["calendar"],
+    }
+
+
+def first_and_last(connection):
+    first = connection.execute(
+        f"SELECT {SUMMARY_COLUMNS}, 0 AS rank_score FROM events e WHERE duplicate_of IS NULL ORDER BY start_day ASC LIMIT 1"
+    ).fetchone()
+    last = connection.execute(
+        f"SELECT {SUMMARY_COLUMNS}, 0 AS rank_score FROM events e WHERE duplicate_of IS NULL ORDER BY end_day DESC LIMIT 1"
+    ).fetchone()
+    return first, last
+
+
+def meta(connection):
+    total = connection.execute("SELECT COUNT(*) FROM events WHERE duplicate_of IS NULL").fetchone()[0]
+    merged = connection.execute("SELECT COUNT(*) FROM events WHERE duplicate_of IS NOT NULL").fetchone()[0]
+    first, last = first_and_last(connection)
+    by_kind = {row["kind"]: row["count"] for row in connection.execute(
+        "SELECT kind, COUNT(*) AS count FROM sources WHERE status = 'active' GROUP BY kind"
+    )}
+    pages = [row["identifier"] for row in connection.execute(
+        "SELECT identifier FROM sources WHERE kind = 'enwiki_year' AND status = 'active'"
+    )]
+    pages.sort(key=lambda title: timescale.astronomical_year(int(title.split()[0]) * (-1 if title.endswith("BC") else 1)) if title.split()[0].isdigit() else 0)
+    topics = {row["topic"]: row["count"] for row in connection.execute(
+        "SELECT topic, COUNT(*) AS count FROM event_topics GROUP BY topic"
+    )}
+    return {
+        "totalEvents": total,
+        "mergedDuplicates": merged,
+        "first": {"day": first["start_day"], "label": date_label(first)} if first else None,
+        "last": {"day": last["end_day"], "label": timescale.format_date(database.row_to_date(last, "end") or database.row_to_date(last, "start"))} if last else None,
+        "wikidataItems": by_kind.get("wikidata", 0),
+        "yearPages": pages,
+        "lastSync": sync.last_successful_sync(connection),
+        "starterSnapshot": database.get_setting(connection, "starter_snapshot"),
+        "topics": [{"value": topic, "count": topics[topic]} for topic in TOPIC_ORDER if topic in topics],
+    }
+
+
+def facets(connection, params):
+    query = text_param(params, "q") or ""
+    pattern = like_pattern(query)
+    limit = 6 if query else 5
+    topics = [
+        {"type": "topic", "value": row["topic"], "label": row["topic"], "count": row["count"]}
+        for row in connection.execute(
+            "SELECT topic, COUNT(*) AS count FROM event_topics WHERE topic LIKE ? ESCAPE '\\' GROUP BY topic ORDER BY count DESC LIMIT ?",
+            (pattern, limit),
+        )
+    ]
+    people = [
+        {"type": "person", "value": row["qid"], "label": row["label"], "detail": row["description"], "count": row["count"]}
+        for row in connection.execute(
+            """SELECT en.qid, en.label, en.description, COUNT(*) AS count FROM event_people p
+               JOIN entities en ON en.qid = p.person_qid
+               JOIN events e ON e.id = p.event_id AND e.duplicate_of IS NULL
+               WHERE en.label LIKE ? ESCAPE '\\'
+               GROUP BY en.qid ORDER BY (en.label LIKE ? ESCAPE '\\') DESC, count DESC, en.sitelinks DESC LIMIT ?""",
+            (pattern, like_pattern(query)[1:], limit),
+        )
+    ]
+    parents = []
+    for row in connection.execute(
+        """SELECT en.qid, en.label, en.description, COUNT(*) AS count FROM event_parents ep
+           JOIN entities en ON en.qid = ep.parent_qid
+           JOIN events e ON e.id = ep.event_id AND e.duplicate_of IS NULL
+           WHERE en.label LIKE ? ESCAPE '\\'
+           GROUP BY en.qid HAVING count >= 2 ORDER BY (en.label LIKE ? ESCAPE '\\') DESC, count DESC LIMIT ?""",
+        (pattern, like_pattern(query)[1:], limit),
+    ):
+        bounds = parent_bounds(connection, row["qid"])
+        parents.append({
+            "type": "parent", "value": row["qid"], "label": row["label"], "detail": row["description"],
+            "count": row["count"], "start": bounds[0], "end": bounds[1],
+        })
+    topic_placeholders = ", ".join("?" for _ in PERIOD_TOPICS)
+    periods = [
+        {"type": "period", "value": row["id"], "label": row["title"], "detail": date_label(row), "start": row["start_day"], "end": row["end_day"]}
+        for row in connection.execute(
+            f"""SELECT {SUMMARY_COLUMNS}, e.base_score AS rank_score FROM events e
+                WHERE e.is_span = 1 AND e.duplicate_of IS NULL AND e.title LIKE ? ESCAPE '\\'
+                  AND EXISTS (SELECT 1 FROM event_topics t WHERE t.event_id = e.id AND t.topic IN ({topic_placeholders}))
+                ORDER BY (e.title LIKE ? ESCAPE '\\') DESC, e.base_score DESC LIMIT ?""",
+            (pattern, *sorted(PERIOD_TOPICS), like_pattern(query)[1:], limit),
+        )
+    ]
+    return {"topics": topics, "parents": parents, "people": people, "periods": periods}
+
+
+def parent_bounds(connection, qid):
+    row = connection.execute(
+        "SELECT start_day, end_day FROM events WHERE subject_qid = ? AND kind IN ('span', 'point') AND duplicate_of IS NULL LIMIT 1", (qid,)
+    ).fetchone()
+    if row:
+        return row["start_day"], row["end_day"]
+    row = connection.execute(
+        """SELECT MIN(e.start_day) AS first_day, MAX(e.end_day) AS last_day FROM events e
+           JOIN event_parents ep ON ep.event_id = e.id WHERE ep.parent_qid = ? AND e.duplicate_of IS NULL""",
+        (qid,),
+    ).fetchone()
+    return row["first_day"], row["last_day"]
+
+
+def label_lookup(connection, params):
+    kind = text_param(params, "type")
+    value = text_param(params, "value")
+    if kind in ("person", "parent"):
+        row = connection.execute("SELECT label FROM entities WHERE qid = ?", (value,)).fetchone()
+        bounds = parent_bounds(connection, value) if kind == "parent" else (None, None)
+        return {"label": row["label"] if row else value, "start": bounds[0], "end": bounds[1]}
+    if kind == "period":
+        row = connection.execute("SELECT title, start_day, end_day FROM events WHERE id = ?", (value,)).fetchone()
+        return {"label": row["title"] if row else value, "start": row["start_day"] if row else None, "end": row["end_day"] if row else None}
+    return {"label": value}
+
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+    ),
+}
+API_CACHE_SECONDS = 60
+COMPRESSIBLE_MINIMUM_BYTES = 1024
+
+
+class TimelineRequestHandler(BaseHTTPRequestHandler):
+    database_path = None
+    server_version = "WikiTimeline/0.1"
+    sys_version = ""
+    quiet = False
+
+    def log_message(self, format, *args):
+        if not self.quiet:
+            super().log_message(format, *args)
+
+    def do_GET(self):
+        self.respond(include_body=True)
+
+    def do_HEAD(self):
+        self.respond(include_body=False)
+
+    def respond(self, include_body):
+        self.include_body = include_body
+        parsed = urllib.parse.urlparse(self.path)
+        params = urllib.parse.parse_qs(parsed.query)
+        if parsed.path == "/healthz":
+            self.send_body(b"ok", "text/plain; charset=utf-8", "no-store")
+        elif parsed.path.startswith("/api/"):
+            self.handle_api(parsed.path, params)
+        else:
+            self.serve_static(parsed.path)
+
+    def handle_api(self, path, params):
+        routes = {
+            "/api/meta": lambda connection: meta(connection),
+            "/api/events": lambda connection: events_in_view(connection, params),
+            "/api/event": lambda connection: event_detail(connection, params),
+            "/api/facets": lambda connection: facets(connection, params),
+            "/api/label": lambda connection: label_lookup(connection, params),
+        }
+        route = routes.get(path)
+        if route is None:
+            self.send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        connection = sqlite3.connect(f"file:{self.database_path}?mode=ro", uri=True, timeout=10)
+        connection.row_factory = sqlite3.Row
+        try:
+            result = route(connection)
+            if result is None:
+                self.send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            else:
+                self.send_json(result)
+        except BadRequest as error:
+            self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        except sqlite3.Error:
+            self.send_json({"error": "the database is busy, please retry"}, HTTPStatus.SERVICE_UNAVAILABLE)
+        finally:
+            connection.close()
+
+    def send_json(self, payload, status=HTTPStatus.OK):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        cache = f"public, max-age={API_CACHE_SECONDS}" if status == HTTPStatus.OK else "no-store"
+        self.send_body(body, "application/json; charset=utf-8", cache, status)
+
+    def send_body(self, body, content_type, cache_control, status=HTTPStatus.OK):
+        accepts_gzip = "gzip" in self.headers.get("Accept-Encoding", "")
+        compress = accepts_gzip and len(body) >= COMPRESSIBLE_MINIMUM_BYTES and not content_type.startswith("image/png")
+        if compress:
+            body = gzip.compress(body, compresslevel=6)
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("Vary", "Accept-Encoding")
+        if compress:
+            self.send_header("Content-Encoding", "gzip")
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        for name, value in getattr(self, "extra_headers", {}).items():
+            self.send_header(name, value)
+        self.extra_headers = {}
+        self.end_headers()
+        if self.include_body:
+            self.wfile.write(body)
+
+    def serve_static(self, path):
+        relative = urllib.parse.unquote(path).lstrip("/") or "index.html"
+        target = (WEB_ROOT / relative).resolve()
+        if WEB_ROOT not in target.parents or not target.is_file():
+            self.send_body(b"Not found", "text/plain; charset=utf-8", "no-store", HTTPStatus.NOT_FOUND)
+            return
+        content_type = STATIC_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        details = target.stat()
+        entity_tag = f'"{details.st_mtime_ns:x}-{details.st_size:x}"'
+        if self.headers.get("If-None-Match") == entity_tag:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", entity_tag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        self.extra_headers = {"ETag": entity_tag}
+        self.send_body(target.read_bytes(), content_type, "no-cache")
+
+
+def serve(database_path, host, port, quiet=False):
+    TimelineRequestHandler.database_path = str(Path(database_path).resolve()).replace("\\", "/")
+    TimelineRequestHandler.quiet = quiet
+    httpd = ThreadingHTTPServer((host, port), TimelineRequestHandler)
+    httpd.daemon_threads = True
+    shown_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    print(f"WikiTimeline is running at http://{shown_host}:{port}/  (press Ctrl+C to stop)", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("Stopped")
+    finally:
+        httpd.server_close()
