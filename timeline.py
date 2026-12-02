@@ -38,7 +38,10 @@ def command_serve(arguments):
         else:
             print("The database is empty and no starter dataset was found; run the import command first")
     connection.close()
-    server.serve(arguments.database or database.DEFAULT_DATABASE_PATH, arguments.host, arguments.port, arguments.quiet)
+    server.serve(
+        arguments.database or database.DEFAULT_DATABASE_PATH, arguments.host, arguments.port, arguments.quiet,
+        live_fetching=not arguments.offline,
+    )
 
 
 def command_load_starter(arguments):
@@ -158,6 +161,7 @@ def build_parser():
     serve_parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"), help="use 0.0.0.0 to accept outside connections")
     serve_parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     serve_parser.add_argument("--quiet", action="store_true", help="do not log each request")
+    serve_parser.add_argument("--offline", action="store_true", help="only show stored events; do not fetch year pages from Wikipedia as visitors zoom in")
     serve_parser.set_defaults(handler=command_serve)
 
     starter_parser = commands.add_parser("load-starter", help="load the bundled starter dataset")

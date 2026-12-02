@@ -2,13 +2,13 @@
 
 WikiTimeline is a single, prepopulated timeline of history that you can explore straight away. You can zoom from the Big Bang down to a single day, drag to pan, jump to any date, and filter by topic, person, period, or a larger event such as World War II. Nobody has to build a timeline or write a query.
 
-The data comes from Wikidata and from the Events sections of English Wikipedia year pages. Everything is processed with ordinary rule-based code, stored in a local SQLite database, and served by a small Python web server. It needs no paid services, API keys, or third-party packages.
+The data comes from Wikidata and from the Events sections of English Wikipedia year pages. Everything is processed with ordinary rule-based code and served by a small Python web server. When someone zooms into a period the site has not seen yet, the server fetches it from Wikipedia on the spot and keeps it in a SQLite cache, so no upfront import is needed. It needs no paid services, API keys, or third-party packages.
 
 ## Requirements
 
 - Python 3.10 or newer (only the standard library is used)
 - A web browser
-- An internet connection, but only for importing and syncing. Browsing works offline.
+- An internet connection for fetching new periods, importing and syncing. With `serve --offline`, browsing what is already stored works without one.
 
 On Windows, `py` launches Python. On macOS and Linux, use `python3` in place of `py` in the commands below.
 
@@ -36,9 +36,28 @@ py timeline.py load-starter --replace
 - The quick buttons switch between Big Bang to now, Earth's history, human history, and 1939–1945.
 - The current view and filters are kept in the address bar, so a link reopens the same view.
 
+### Fetching as you zoom
+
+When the view covers 400 years or less, the server checks which decades in view have no stored year pages and fetches them in the background, starting with the up to six decades nearest the centre of the view. While that runs, the status line shows "fetching N decades from Wikipedia…" and the page refreshes itself every few seconds.
+
+Each decade is fetched in two passes:
+
+1. All ten year pages are downloaded in one request, parsed, and shown, usually within about 15 seconds.
+2. The articles those entries link to are resolved to Wikidata items. This adds people, larger events and ranking. Wars and battles linked from the decade with spans covering 20 or more Wikipedias (up to 12 per decade) are then imported from Wikidata, so they appear as spans. At the anonymous request rate this pass took about five minutes per decade in testing. With `WIKITIMELINE_USER_AGENT` set, requests are spaced 0.35 seconds apart instead of 6.5, so it should be much faster.
+
+Everything fetched is stored, so each decade is downloaded once and is instant afterwards for every visitor. A decade that fails, for example because Wikimedia is unreachable, is retried after 10 minutes. A decade whose second pass was interrupted, for example by a restart, is fetched again the next time someone views it.
+
+Wider views use only what is already stored: the starter dataset plus every decade fetched so far. Wikidata is not searched live by date, because date-range queries on the Wikidata Query Service took 30 to 60 seconds or timed out when tested.
+
+To serve only what is stored:
+
+```bash
+py timeline.py serve --offline
+```
+
 ## Import more events
 
-Every import is repeatable. Running the same import twice updates the existing records and never duplicates them.
+Importing is optional, because the site fetches year pages as people zoom in. Use it to fill periods ahead of time, or to add Wikidata items that no year page links to. Every import is repeatable. Running the same import twice updates the existing records and never duplicates them.
 
 ```bash
 py timeline.py import --years 1914..1918 --parts-of Q361
@@ -163,7 +182,7 @@ The bundled starter dataset was built with `py timeline.py build-starter --force
 
 The densest period is 1939–1945. Zooming into any month there reveals many more events than the overview shows.
 
-The bundled starter stays deliberately small so a fresh deploy starts quickly. To load every English year page with an Events section (about 2,800 pages, 800 BC to 2025) into your own database, run the command below. It takes roughly a day at the anonymous request rate (an hour or two with an identified User-Agent). It can be stopped and restarted at any time, because pages that are already imported are skipped.
+The bundled starter stays deliberately small so a fresh deploy starts quickly, and the rest is fetched as people zoom in. To fill every English year page with an Events section ahead of time (about 2,800 pages, 800 BC to 2025), run the command below. It takes roughly a day at the anonymous request rate (an hour or two with an identified User-Agent). It can be stopped and restarted at any time, because pages that are already imported are skipped.
 
 ```bash
 py timeline.py import --years 800BC..2025 --max-people 300
@@ -196,6 +215,7 @@ Wikidata items ───────► rule-based statement mapper ─┘      
 | `wikitimeline/timescale.py` | Day numbers, calendars, date precision and date formatting |
 | `wikitimeline/database.py` | Schema and writes |
 | `wikitimeline/importer.py` | Orchestrates imports |
+| `wikitimeline/live.py` | Fetches the decades visitors zoom into, in the background |
 | `wikitimeline/derive.py` and `classify.py` | People, parent events, topics, ranking and duplicate merging |
 | `wikitimeline/sync.py` | Incremental, resumable sync |
 | `wikitimeline/server.py` | JSON API and static file server |
@@ -285,7 +305,8 @@ py -m unittest discover -s tests -t .
 
 ## Limitations
 
-- **Coverage is uneven by design.** Year-page events exist only for the year pages you import. Outside those years, the timeline shows only Wikidata items that were imported, so some periods are sparse until you import them.
+- **Zoomed-out views show only what is stored.** Decades are fetched only once a view of 400 years or less reaches them, so a wide view stays sparse in periods nobody has zoomed into yet. Years before about 500 BC mostly redirect to decade pages, which are not parsed, so live fetching adds little there.
+- **The first visit to a decade is slow without an identified User-Agent.** Entries appear in about 15 seconds, but linking and ranking take a few minutes at the anonymous rate of 10 requests a minute. Set `WIKITIMELINE_USER_AGENT` on a public site.
 - **Rule-based parsing is conservative.** Entries in unusual formats (several dates in one bullet, "circa" dates at the start, year pages that redirect to a decade page) are skipped or kept at month or year precision rather than guessed. Each import prints how many entries it skipped.
 - **Relationships from links are approximate.** A year-page entry counts as part of a larger event when it links that event's article and its date falls inside the event's dates, or when the page marks it with the `WWII:` prefix. An entry that only mentions a battle in passing can therefore appear under that battle. People linked from an entry are labelled "linked", not "participant".
 - **Duplicate merging is strict.** Only exact same-day matches with a shared article are merged. A Wikipedia entry and a Wikidata event that differ by a day, or describe the same thing without linking it, both appear.

@@ -11,6 +11,7 @@
   const MAX_CARD_WIDTH = 240;
   const MIN_CARD_WIDTH = 80;
   const BUCKET_PIXELS = 115;
+  const LIVE_REFRESH_MS = 3000;
   const TICK_SPACING = 110;
   const FILTER_TYPES = ["parent", "person", "topic", "period"];
   const FILTER_TYPE_NAMES = { parent: "Part of", person: "Person", topic: "Topic", period: "Period" };
@@ -66,6 +67,7 @@
     requestSerial: 0,
     inFlight: null,
     loadError: null,
+    fetching: 0,
     fetchTimer: null,
     hashTimer: null,
     renderQueued: false,
@@ -314,12 +316,17 @@
     if (state.loadError) {
       elements.inViewCount.textContent = `Could not load events (${state.loadError}); retrying…`;
     } else if (state.inView !== null) {
-      elements.inViewCount.textContent = `${visibleCount} shown of ${state.inView.toLocaleString("en-US")} in view`;
+      const fetching = state.fetching
+        ? ` · fetching ${state.fetching} decade${state.fetching === 1 ? "" : "s"} from Wikipedia…`
+        : "";
+      elements.inViewCount.textContent = `${visibleCount} shown of ${state.inView.toLocaleString("en-US")} in view${fetching}`;
     }
-    const nothingVisible = state.loaded && visibleCount === 0 && pointLayout.unplaced.length === 0;
+    const nothingVisible = state.inView !== null && visibleCount === 0 && pointLayout.unplaced.length === 0;
     elements.emptyMessage.hidden = !nothingVisible;
     if (nothingVisible) {
-      elements.emptyMessage.textContent = Object.keys(state.filters).length
+      elements.emptyMessage.textContent = state.fetching
+        ? "Fetching this period from Wikipedia…"
+        : Object.keys(state.filters).length
         ? "No events match these filters in this period. Zoom out, pan, or remove a filter."
         : "No events in this period yet. Zoom out or pan to explore.";
     }
@@ -409,7 +416,15 @@
       state.spans = data.spans;
       state.inView = data.inView;
       state.loadError = null;
-      state.loaded = { start: fetchStart, end: fetchEnd, span: fetchEnd - fetchStart, filterKey };
+      const finishedFetching = state.fetching > 0 && !data.fetching;
+      state.fetching = data.fetching;
+      state.loaded = data.fetching ? null : { start: fetchStart, end: fetchEnd, span: fetchEnd - fetchStart, filterKey };
+      if (data.fetching) {
+        clearTimeout(state.fetchTimer);
+        state.fetchTimer = setTimeout(fetchEvents, LIVE_REFRESH_MS);
+      } else if (finishedFetching) {
+        loadMeta();
+      }
       scheduleRender();
     } catch (error) {
       if (serial === state.requestSerial && error.name !== "AbortError") {
@@ -857,9 +872,10 @@
       }
       const lastSync = formatTimestamp(meta.lastSync);
       const snapshot = formatTimestamp(meta.starterSnapshot);
-      elements.syncStatus.textContent = lastSync
+      elements.syncStatus.textContent = (lastSync
         ? `Last successful sync with Wikimedia: ${lastSync}`
-        : `Not synced yet${snapshot ? ` · starter data captured ${snapshot}` : ""}`;
+        : `Not synced yet${snapshot ? ` · starter data captured ${snapshot}` : ""}`)
+        + (meta.live ? " · decades you zoom into are fetched from Wikipedia on demand" : "");
     } catch (error) {
       elements.summary.textContent = "Could not reach the WikiTimeline server.";
     }

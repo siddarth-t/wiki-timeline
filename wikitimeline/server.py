@@ -7,7 +7,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import database, sync, timescale
+from . import database, live, sync, timescale
 from .classify import PERIOD_TOPICS, TOPIC_ORDER
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
@@ -399,6 +399,7 @@ COMPRESSIBLE_MINIMUM_BYTES = 1024
 
 class TimelineRequestHandler(BaseHTTPRequestHandler):
     database_path = None
+    live_fetcher = None
     server_version = "WikiTimeline/0.1"
     sys_version = ""
     quiet = False
@@ -424,10 +425,19 @@ class TimelineRequestHandler(BaseHTTPRequestHandler):
         else:
             self.serve_static(parsed.path)
 
+    def events_with_fetching(self, connection, params):
+        result = events_in_view(connection, params)
+        result["fetching"] = 0
+        if self.live_fetcher:
+            view_start = number_param(params, "count_start", number_param(params, "start"))
+            view_end = number_param(params, "count_end", number_param(params, "end"))
+            result["fetching"] = self.live_fetcher.request(connection, view_start, view_end)
+        return result
+
     def handle_api(self, path, params):
         routes = {
-            "/api/meta": lambda connection: meta(connection),
-            "/api/events": lambda connection: events_in_view(connection, params),
+            "/api/meta": lambda connection: dict(meta(connection), live=self.live_fetcher is not None),
+            "/api/events": lambda connection: self.events_with_fetching(connection, params),
             "/api/event": lambda connection: event_detail(connection, params),
             "/api/facets": lambda connection: facets(connection, params),
             "/api/label": lambda connection: label_lookup(connection, params),
@@ -443,7 +453,7 @@ class TimelineRequestHandler(BaseHTTPRequestHandler):
             if result is None:
                 self.send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             else:
-                self.send_json(result)
+                self.send_json(result, cacheable=not result.get("fetching"))
         except BadRequest as error:
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
         except sqlite3.Error:
@@ -451,9 +461,9 @@ class TimelineRequestHandler(BaseHTTPRequestHandler):
         finally:
             connection.close()
 
-    def send_json(self, payload, status=HTTPStatus.OK):
+    def send_json(self, payload, status=HTTPStatus.OK, cacheable=True):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        cache = f"public, max-age={API_CACHE_SECONDS}" if status == HTTPStatus.OK else "no-store"
+        cache = f"public, max-age={API_CACHE_SECONDS}" if status == HTTPStatus.OK and cacheable else "no-store"
         self.send_body(body, "application/json; charset=utf-8", cache, status)
 
     def send_body(self, body, content_type, cache_control, status=HTTPStatus.OK):
@@ -496,9 +506,12 @@ class TimelineRequestHandler(BaseHTTPRequestHandler):
         self.send_body(target.read_bytes(), content_type, "no-cache")
 
 
-def serve(database_path, host, port, quiet=False):
+def serve(database_path, host, port, quiet=False, live_fetching=True):
     TimelineRequestHandler.database_path = str(Path(database_path).resolve()).replace("\\", "/")
     TimelineRequestHandler.quiet = quiet
+    TimelineRequestHandler.live_fetcher = (
+        live.LiveFetcher(TimelineRequestHandler.database_path, log=lambda message: print(message, flush=True)) if live_fetching else None
+    )
     httpd = ThreadingHTTPServer((host, port), TimelineRequestHandler)
     httpd.daemon_threads = True
     shown_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host

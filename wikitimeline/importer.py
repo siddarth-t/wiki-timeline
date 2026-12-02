@@ -102,18 +102,22 @@ def ensure_metadata(client, connection, qids, log=print, refresh=False):
         fetch_metadata(client, connection, missing, log)
 
 
-def ensure_ancestors(client, connection, log=print, rounds=4):
+def ensure_ancestors(client, connection, log=print, rounds=4, starting=None):
+    entities = database.load_entities(connection)
+    frontier = set(entities) if starting is None else set(starting)
     for _ in range(rounds):
-        entities = database.load_entities(connection)
-        missing = set()
-        for entity in entities.values():
-            for parent in entity["parents"]:
-                if parent not in entities:
-                    missing.add(parent)
+        missing = {
+            parent
+            for qid in frontier
+            for parent in entities.get(qid, {}).get("parents", [])
+            if parent not in entities
+        }
         if not missing:
             return
         log(f"  fetching {len(missing)} parent events")
         fetch_metadata(client, connection, missing, log)
+        entities = database.load_entities(connection)
+        frontier = missing
 
 
 def ensure_class_labels(client, connection, log=print):
@@ -220,17 +224,35 @@ def resolve_titles(client, connection, titles, log=print):
     return cached
 
 
-def process_year_page(client, connection, title, revision, wikitext, log=print):
+def store_year_page(connection, title, revision, wikitext, title_qids, log=print):
     entries, skipped = yearpages.parse_year_page(title, wikitext)
-    all_links = [link for entry in entries for link in entry.links]
-    title_qids = resolve_titles(client, connection, all_links, log)
-    ensure_metadata(client, connection, [qid for qid in title_qids.values() if qid], log)
     events = [year_entry_events(entry, revision, title_qids) for entry in entries]
     count, removed = database.replace_source_events(
         connection, f"enwiki:{title}", "enwiki_year", title, revision, events, document=wikitext, skipped=skipped,
     )
     log(f"  {title}: {count} entries stored, {skipped} skipped as uncertain, {removed} removed")
-    return title_qids
+    return entries
+
+
+def year_page_links(pages):
+    return [
+        link
+        for title, (_, wikitext) in pages.items()
+        for entry in yearpages.parse_year_page(title, wikitext)[0]
+        for link in entry.links
+    ]
+
+
+def link_year_pages(client, connection, pages, log=print):
+    title_qids = resolve_titles(client, connection, year_page_links(pages), log)
+    ensure_metadata(client, connection, [qid for qid in title_qids.values() if qid], log)
+    for title, (revision, wikitext) in pages.items():
+        store_year_page(connection, title, revision, wikitext, title_qids, log)
+    return {qid for qid in title_qids.values() if qid}
+
+
+def process_year_page(client, connection, title, revision, wikitext, log=print):
+    return link_year_pages(client, connection, {title: (revision, wikitext)}, log)
 
 
 def mark_unavailable_page(connection, title, status):
@@ -247,6 +269,20 @@ def already_imported_pages(connection):
     return {row["identifier"] for row in connection.execute("SELECT identifier FROM sources WHERE kind = 'enwiki_year'")}
 
 
+def fetch_year_pages(client, connection, titles, log=print):
+    available = {}
+    for title, page in wikimedia.fetch_page_wikitext(client, titles).items():
+        if page is None:
+            mark_unavailable_page(connection, title, "missing")
+            log(f"  {title}: no such page")
+        elif page[1].lstrip().upper().startswith("#REDIRECT"):
+            mark_unavailable_page(connection, title, "redirect")
+            log(f"  {title}: redirects to a broader page, skipped")
+        else:
+            available[title] = page
+    return available
+
+
 def import_year_pages(client, connection, titles, log=print, refresh=False):
     linked_qids = set()
     if not refresh:
@@ -255,25 +291,29 @@ def import_year_pages(client, connection, titles, log=print, refresh=False):
         titles = [title for title in titles if title not in done]
         if skipped:
             log(f"  skipping {len(skipped)} year pages that are already imported (sync keeps them current; use --refresh to re-read them)")
-    total = len(titles)
     finished = 0
     for batch in wikimedia.batched(titles, 5):
-        pages = wikimedia.fetch_page_wikitext(client, batch)
-        for title, page in pages.items():
-            finished += 1
-            if page is None:
-                mark_unavailable_page(connection, title, "missing")
-                log(f"  [{finished}/{total}] {title}: no such page")
-                continue
-            revision, wikitext = page
-            if wikitext.lstrip().upper().startswith("#REDIRECT"):
-                mark_unavailable_page(connection, title, "redirect")
-                log(f"  [{finished}/{total}] {title}: redirects to a broader page, skipped")
-                continue
-            log(f"  [{finished}/{total}] {title}")
-            title_qids = process_year_page(client, connection, title, revision, wikitext, log)
-            linked_qids.update(qid for qid in title_qids.values() if qid)
+        finished += len(batch)
+        log(f"  [{finished}/{len(titles)}] {', '.join(batch)}")
+        pages = fetch_year_pages(client, connection, batch, log)
+        if pages:
+            linked_qids |= link_year_pages(client, connection, pages, log)
     return linked_qids
+
+
+def import_linked_events(client, connection, qids, min_sitelinks, limit, log=print):
+    candidates = sorted(qids)
+    chosen = []
+    for batch in wikimedia.batched(candidates, 500):
+        placeholders = ", ".join("?" for _ in batch)
+        chosen.extend(connection.execute(
+            f"""SELECT qid, sitelinks FROM entities
+                WHERE qid IN ({placeholders}) AND has_span = 1 AND is_human = 0 AND sitelinks >= ?
+                  AND NOT EXISTS (SELECT 1 FROM sources WHERE sources.source_key = 'wikidata:' || entities.qid)""",
+            (*batch, min_sitelinks),
+        ).fetchall())
+    chosen.sort(key=lambda row: (-row["sitelinks"], row["qid"]))
+    return import_entities(client, connection, [row["qid"] for row in chosen[:limit]], log)
 
 
 def reprocess_stored(client, connection, log=print):

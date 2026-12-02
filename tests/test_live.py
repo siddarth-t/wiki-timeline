@@ -1,0 +1,108 @@
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from wikitimeline import database, live, timescale
+
+
+def day(year, month=1, dom=1):
+    return timescale.days_from_gregorian(year, month, dom)
+
+
+class TileSelectionTests(unittest.TestCase):
+    def test_narrow_view_needs_its_decade(self):
+        self.assertEqual(live.tiles_for_view(day(1941, 6), day(1943, 2), 2026), [1940])
+
+    def test_wide_view_fetches_nothing(self):
+        self.assertEqual(live.tiles_for_view(day(1000), day(1500), 2026), [])
+
+    def test_tiles_closest_to_the_middle_come_first_and_are_capped(self):
+        tiles = live.tiles_for_view(day(1800), day(1900), 2026)
+        self.assertEqual(tiles[:2], [1840, 1850])
+        self.assertEqual(len(tiles), live.TILES_PER_VIEW)
+
+    def test_future_and_too_early_years_are_left_out(self):
+        self.assertEqual(live.tiles_for_view(day(2030), day(2040), 2026), [])
+        self.assertEqual(live.tiles_for_view(day(-2000), day(-1990), 2026), [])
+        self.assertEqual(live.tile_titles(2020, 2026), [str(year) for year in range(2020, 2027)])
+
+    def test_titles_cross_the_era_boundary_without_a_year_zero(self):
+        self.assertEqual(live.tile_titles(0, 2026)[:3], ["1 BC", "AD 1", "AD 2"])
+        self.assertEqual(live.tile_titles(-10, 2026)[0], "11 BC")
+
+
+class LiveFetcherTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.path = str(Path(self.directory.name) / "live.db")
+        self.connection = database.connect(self.path)
+        self.filled = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+        self.done = threading.Event()
+
+    def tearDown(self):
+        self.connection.close()
+        self.directory.cleanup()
+
+    def fake_fill(self, client, connection, titles):
+        self.filled.append(titles)
+        store_decade(connection, "active")
+        self.started.set()
+        self.release.wait(5)
+        self.done.set()
+        return len(titles)
+
+    def fetcher(self):
+        return live.LiveFetcher(self.path, log=live.ignore, client_factory=lambda log: None, fill=self.fake_fill)
+
+    def wait_until_idle(self, fetcher):
+        self.assertTrue(self.done.wait(5))
+        for _ in range(100):
+            with fetcher.condition:
+                if fetcher.active is None and not fetcher.queue:
+                    return
+            threading.Event().wait(0.05)
+        self.fail("the live fetcher did not finish")
+
+    def test_missing_decade_is_fetched_once(self):
+        fetcher = self.fetcher()
+        self.assertEqual(fetcher.request(self.connection, day(1941), day(1943)), 1)
+        self.wait_until_idle(fetcher)
+        self.assertEqual(self.filled, [[str(year) for year in range(1940, 1950)]])
+        self.assertEqual(fetcher.request(self.connection, day(1941), day(1943)), 0)
+
+    def test_decade_stays_pending_until_its_fill_finishes(self):
+        self.release.clear()
+        fetcher = self.fetcher()
+        fetcher.request(self.connection, day(1941), day(1943))
+        self.assertTrue(self.started.wait(5))
+        self.assertEqual(fetcher.request(self.connection, day(1941), day(1943)), 1)
+        self.release.set()
+        self.wait_until_idle(fetcher)
+        self.assertEqual(fetcher.request(self.connection, day(1941), day(1943)), 0)
+
+    def test_stored_decade_is_not_fetched(self):
+        store_decade(self.connection, "active")
+        fetcher = self.fetcher()
+        self.assertEqual(fetcher.request(self.connection, day(1941), day(1943)), 0)
+        self.assertIsNone(fetcher.thread)
+
+    def test_decade_left_unlinked_is_fetched_again(self):
+        store_decade(self.connection, "unlinked")
+        self.assertEqual(self.fetcher().request(self.connection, day(1941), day(1943)), 1)
+
+
+def store_decade(connection, status):
+    with connection:
+        connection.executemany(
+            "INSERT INTO sources(source_key, kind, identifier, status) VALUES (?, 'enwiki_year', ?, ?) "
+            "ON CONFLICT(source_key) DO UPDATE SET status = excluded.status",
+            [(f"enwiki:{year}", str(year), status) for year in range(1940, 1950)],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
