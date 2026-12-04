@@ -2,17 +2,37 @@
   const DAYS_PER_YEAR = Calendar.DAYS_PER_YEAR;
   const MIN_VIEW_DAYS = 1;
   const MAX_VIEW_DAYS = 16e9 * DAYS_PER_YEAR;
-  const AXIS_HEIGHT = 56;
-  const SPAN_LANE_HEIGHT = 26;
-  const SPAN_LAYER_TOP = 10;
-  const CARD_HEIGHT = 40;
-  const CARD_LANE_HEIGHT = 47;
-  const CARD_GAP = 6;
-  const MAX_CARD_WIDTH = 240;
-  const MIN_CARD_WIDTH = 80;
+  const AXIS_HEIGHT = 58;
+  const SPAN_LANE_HEIGHT = 24;
+  const SPAN_LAYER_TOP = 8;
+  const CARD_HEIGHT = 38;
+  const CARD_LANE_HEIGHT = 44;
+  const CARD_GAP = 12;
+  const MAX_CARD_WIDTH = 270;
+  const MIN_CARD_WIDTH = 70;
+  const SPAN_LABEL_MIN_WIDTH = 48;
   const BUCKET_PIXELS = 115;
   const LIVE_REFRESH_MS = 3000;
   const TICK_SPACING = 110;
+  const AXIS_LABEL_MARGIN = 26;
+  const OVERVIEW_BINS = 160;
+  const OVERVIEW_CONTEXT = 8;
+  const DISPLAY_FONT = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif";
+  const TEXT_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const MONO_FONT = "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace";
+  const YEAR_LEVEL_NAMES = { 1e9: "billion years", 1e8: "100 million years", 1e7: "10 million years", 1e6: "million years", 1e5: "100,000 years", 1e4: "10,000 years", 1000: "millennium", 100: "century", 10: "decade", 1: "year" };
+  const LEVELS = [
+    ...[1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1000, 100, 10, 1].map((size) => ({ kind: "year", size, days: size * Calendar.DAYS_PER_YEAR })),
+    { kind: "month", days: 30.44 },
+    { kind: "day", days: 1 },
+  ];
+  const HUMAN_SCALE_YEARS = 10000;
+  const HUMAN_LEVEL_INDEX = 5;
+  const HUMAN_HISTORY_START_DAY = Calendar.daysFromCivil(-3499, 1, 1);
+  const MAX_BREADCRUMBS = 4;
+  const MAX_CHILDREN = 40;
+  const LIST_OPEN_MIN_WIDTH = 860;
+  const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const FILTER_TYPES = ["parent", "person", "topic", "period"];
   const FILTER_TYPE_NAMES = { parent: "Part of", person: "Person", topic: "Topic", period: "Period" };
   const TOPIC_COLOR_VARIABLES = {
@@ -39,12 +59,27 @@
     summary: document.getElementById("dataset-summary"),
     viewRange: document.getElementById("view-range"),
     inViewCount: document.getElementById("in-view-count"),
-    loading: document.getElementById("loading-indicator"),
-    jumpForm: document.getElementById("jump-form"),
-    jumpInput: document.getElementById("jump-input"),
-    filterInput: document.getElementById("filter-input"),
-    filterResults: document.getElementById("filter-results"),
+    progress: document.getElementById("progress"),
+    homeLink: document.getElementById("home-link"),
+    searchInput: document.getElementById("search-input"),
+    searchResults: document.getElementById("search-results"),
     activeFilters: document.getElementById("active-filters"),
+    breadcrumbs: document.getElementById("breadcrumbs"),
+    navPrev: document.getElementById("nav-prev"),
+    navNext: document.getElementById("nav-next"),
+    zoomOut: document.getElementById("zoom-out"),
+    zoomIn: document.getElementById("zoom-in"),
+    zoomOutLabel: document.getElementById("zoom-out-label"),
+    zoomInLabel: document.getElementById("zoom-in-label"),
+    listToggle: document.getElementById("list-toggle"),
+    children: document.getElementById("children"),
+    eventList: document.getElementById("event-list"),
+    eventListItems: document.getElementById("event-list-items"),
+    overview: document.getElementById("overview"),
+    overviewChart: document.getElementById("overview-chart"),
+    overviewWindow: document.getElementById("overview-window"),
+    overviewStart: document.getElementById("overview-start"),
+    overviewEnd: document.getElementById("overview-end"),
     detailPanel: document.getElementById("detail-panel"),
     detailContent: document.getElementById("detail-content"),
     detailClose: document.getElementById("detail-close"),
@@ -68,6 +103,14 @@
     inFlight: null,
     loadError: null,
     fetching: 0,
+    cardLanes: new Map(),
+    childCounts: { key: null, counts: null },
+    childTimer: null,
+    listKey: null,
+    overview: null,
+    overviewSerial: 0,
+    overviewTimer: null,
+    overviewDragging: false,
     fetchTimer: null,
     hashTimer: null,
     renderQueued: false,
@@ -100,10 +143,38 @@
     return widthCache.get(key);
   }
 
-  function cardWidth(event) {
-    const titleWidth = textWidth(event.title, "600 12.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif");
-    const dateWidth = textWidth(event.date, "11.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif");
-    return Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, Math.ceil(Math.max(titleWidth, dateWidth)) + 22));
+  function cardWidth(event, major) {
+    const titleWidth = textWidth(event.title, `600 ${major ? 16 : 14}px ${DISPLAY_FONT}`);
+    const dateWidth = textWidth(event.date, `10.5px ${MONO_FONT}`) + 14;
+    return Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, Math.ceil(Math.max(titleWidth, dateWidth)) + 20));
+  }
+
+  function spanLabelWidth(span) {
+    return textWidth(span.title, `600 12px ${TEXT_FONT}`) + textWidth(span.date, `10.5px ${MONO_FONT}`) + 18;
+  }
+
+  function headingForView() {
+    const startDay = state.viewStart;
+    const endDay = state.viewStart + state.viewSpan;
+    const start = Calendar.civilFromDays(Math.floor(startDay));
+    const end = Calendar.civilFromDays(Math.floor(endDay));
+    const startYear = Calendar.describeYear(startDay);
+    const endYear = Calendar.describeYear(endDay);
+    if (state.viewSpan > 3 * DAYS_PER_YEAR) {
+      return startYear === endYear ? startYear : `${startYear} – ${endYear}`;
+    }
+    if (state.viewSpan > 62) {
+      if (startYear === endYear) {
+        return start.month === end.month ? `${MONTH_NAMES[start.month - 1]} ${startYear}` : `${MONTH_NAMES[start.month - 1]} – ${MONTH_NAMES[end.month - 1]} ${startYear}`;
+      }
+      return `${MONTH_NAMES[start.month - 1]} ${startYear} – ${MONTH_NAMES[end.month - 1]} ${endYear}`;
+    }
+    if (startYear === endYear && start.month === end.month) {
+      return start.day === end.day ? `${start.day} ${MONTH_NAMES[start.month - 1]} ${startYear}` : `${start.day} – ${end.day} ${MONTH_NAMES[start.month - 1]} ${startYear}`;
+    }
+    return startYear === endYear
+      ? `${start.day} ${MONTH_NAMES[start.month - 1]} – ${end.day} ${MONTH_NAMES[end.month - 1]} ${startYear}`
+      : `${Calendar.describeDay(startDay)} – ${Calendar.describeDay(endDay)}`;
   }
 
   function dayToX(day) {
@@ -201,7 +272,9 @@
       if (x < -60 || x > state.width + 60) continue;
       const majorClass = tick.major ? " major" : "";
       parts.push(`<div class="tick${majorClass}" style="left:${x.toFixed(1)}px"></div>`);
-      parts.push(`<div class="tick-label${majorClass}" style="left:${x.toFixed(1)}px">${escapeHtml(tick.label)}</div>`);
+      if (x > AXIS_LABEL_MARGIN && x < state.width - AXIS_LABEL_MARGIN) {
+        parts.push(`<div class="tick-label${majorClass}" style="left:${x.toFixed(1)}px">${escapeHtml(tick.label)}</div>`);
+      }
     }
     return parts;
   }
@@ -212,7 +285,7 @@
     const placed = [];
     const ordered = [...state.spans].sort((a, b) => b.score - a.score);
     for (const span of ordered) {
-      const left = Math.max(-4, dayToX(span.start));
+      const left = Math.max(0, dayToX(span.start));
       const right = Math.min(state.width + 4, dayToX(span.end + 1));
       if (right - left < 8 || right < 0 || left > state.width) continue;
       for (let lane = 0; lane < laneLimit; lane += 1) {
@@ -234,40 +307,358 @@
     const visible = state.points
       .map((event) => ({ event, x: dayToX(event.start) }))
       .filter((item) => item.x >= -2 && item.x <= state.width + 2);
-    visible.sort((a, b) => b.event.score - a.event.score);
+    visible.sort((a, b) => b.event.score - a.event.score || (a.event.id < b.event.id ? -1 : 1));
+    const bucketDays = 2 ** Math.round(Math.log2(Math.max(1, (state.viewSpan * BUCKET_PIXELS) / state.width)));
     const leaders = new Map();
     for (const item of visible) {
-      const bucket = Math.floor(item.x / BUCKET_PIXELS);
+      const bucket = Math.floor(item.event.start / bucketDays);
       if (!leaders.has(bucket)) leaders.set(bucket, item);
     }
     const leaderSet = new Set(leaders.values());
     const ordered = [...leaderSet, ...visible.filter((item) => !leaderSet.has(item))];
-    const placed = [];
-    const unplaced = [];
-    for (const item of ordered) {
-      const width = cardWidth(item.event);
+    const fits = (lane, left, width) => lanes[lane].every(([a, b]) => left + width + CARD_GAP < a || left - CARD_GAP > b);
+    const candidates = ordered.map((item) => {
+      const major = leaderSet.has(item);
+      const width = cardWidth(item.event, major);
       let left = item.x - 1;
       let alignRight = false;
       if (left + width > state.width - 4) {
         left = item.x - width + 1;
         alignRight = true;
       }
-      let chosenLane = -1;
-      for (let lane = 0; lane < laneCount; lane += 1) {
-        if (lanes[lane].every(([a, b]) => left + width + CARD_GAP < a || left - CARD_GAP > b)) {
-          chosenLane = lane;
-          break;
-        }
+      left = Math.min(Math.max(left, 4), Math.max(4, state.width - width - 4));
+      return { ...item, left, width, alignRight, major };
+    });
+    const placed = [];
+    const waiting = [];
+    const place = (item, lane) => {
+      lanes[lane].push([item.left, item.left + item.width]);
+      placed.push({ ...item, top: axisTop - 12 - CARD_HEIGHT - lane * CARD_LANE_HEIGHT });
+      state.cardLanes.set(item.event.id, lane);
+    };
+    for (const item of candidates) {
+      const previous = state.cardLanes.get(item.event.id);
+      if (previous !== undefined && previous < laneCount && fits(previous, item.left, item.width)) {
+        place(item, previous);
+      } else {
+        waiting.push(item);
       }
-      if (chosenLane < 0) {
+    }
+    const unplaced = [];
+    for (const item of waiting) {
+      const lane = Array.from({ length: laneCount }, (_, index) => index).find((index) => fits(index, item.left, item.width));
+      if (lane === undefined) {
+        state.cardLanes.delete(item.event.id);
         unplaced.push(item);
-        continue;
+      } else {
+        place(item, lane);
       }
-      lanes[chosenLane].push([left, left + width]);
-      const top = axisTop - 12 - CARD_HEIGHT - chosenLane * CARD_LANE_HEIGHT;
-      placed.push({ ...item, left, width, top, alignRight });
     }
     return { placed, unplaced, axisTop };
+  }
+
+  function ordinal(number) {
+    const tens = number % 100;
+    const suffix = tens >= 11 && tens <= 13 ? "th" : ["th", "st", "nd", "rd"][number % 10] || "th";
+    return `${number}${suffix}`;
+  }
+
+  function levelName(index) {
+    if (index < 0) return "all of time";
+    const level = LEVELS[index];
+    return level.kind === "year" ? YEAR_LEVEL_NAMES[level.size] : level.kind;
+  }
+
+  function allTime() {
+    return { level: -1, start: state.minDay, end: state.maxDay };
+  }
+
+  function unitAt(index, day) {
+    if (index < 0) return allTime();
+    const level = LEVELS[index];
+    if (level.kind === "day") {
+      const start = Math.floor(day);
+      return { level: index, start, end: start + 1 };
+    }
+    const { year, month } = Calendar.civilFromDays(Math.floor(day));
+    if (level.kind === "month") {
+      const end = month === 12 ? Calendar.daysFromCivil(year + 1, 1, 1) : Calendar.daysFromCivil(year, month + 1, 1);
+      return { level: index, start: Calendar.daysFromCivil(year, month, 1), end, year, month };
+    }
+    const first = Math.floor(year / level.size) * level.size;
+    return { level: index, start: Calendar.daysFromCivil(first, 1, 1), end: Calendar.daysFromCivil(first + level.size, 1, 1), first };
+  }
+
+  function yearRangeLabel(unit) {
+    const first = Calendar.describeYear(unit.start);
+    const last = Calendar.describeYear(unit.end - 1);
+    const agoSuffix = " years ago";
+    if (first.endsWith(agoSuffix) && last.endsWith(agoSuffix)) return `${first.slice(0, -agoSuffix.length)} – ${last}`;
+    return `${first} – ${last}`;
+  }
+
+  function unitLabel(unit, short = false) {
+    if (unit.level < 0) return "All of time";
+    if (unit.human) return "Human history";
+    const level = LEVELS[unit.level];
+    const { year, month, day } = Calendar.civilFromDays(unit.start);
+    if (level.kind === "day") return short ? String(day) : `${day} ${MONTH_NAMES[month - 1]} ${Calendar.describeYear(unit.start)}`;
+    if (level.kind === "month") return short ? MONTH_NAMES[month - 1].slice(0, 3) : `${MONTH_NAMES[month - 1]} ${Calendar.describeYear(unit.start)}`;
+    if (level.size === 1) return Calendar.describeYear(unit.start);
+    if (level.size === 10 && unit.first >= 1) return unit.first >= 1000 ? `${unit.first}s` : `${unit.first}s CE`;
+    if (level.size === 100 && unit.first >= 1000 && short) return `${unit.first}s`;
+    if (level.size === 100) return unit.first >= 0 ? `${ordinal(unit.first / 100 + 1)} century` : `${ordinal(-unit.first / 100)} century BCE`;
+    if (level.size === 1000) return unit.first >= 0 ? `${ordinal(unit.first / 1000 + 1)} millennium` : `${ordinal(-unit.first / 1000)} millennium BCE`;
+    return yearRangeLabel(unit);
+  }
+
+  function currentLevelIndex() {
+    for (let index = LEVELS.length - 1; index >= 0; index -= 1) {
+      if (LEVELS[index].days >= state.viewSpan * 0.75) return index;
+    }
+    return -1;
+  }
+
+  function viewCenter() {
+    return state.viewStart + state.viewSpan / 2;
+  }
+
+  function humanHistory() {
+    return { level: HUMAN_LEVEL_INDEX, start: HUMAN_HISTORY_START_DAY, end: state.maxDay, human: true };
+  }
+
+  function currentUnit() {
+    const index = currentLevelIndex();
+    const human = humanHistory();
+    const humanLength = human.end - human.start;
+    if (index <= HUMAN_LEVEL_INDEX && state.viewStart >= human.start - state.viewSpan * 0.25 && state.viewSpan <= humanLength * 1.5) return human;
+    return unitAt(index, viewCenter());
+  }
+
+  function ancestorsOf(unit) {
+    if (unit.human) return [allTime()];
+    const center = Math.min(Math.max(viewCenter(), unit.start), unit.end - 1);
+    const humanScale = Math.abs(Calendar.civilFromDays(Math.floor(center)).year) < HUMAN_SCALE_YEARS;
+    const ancestors = [];
+    for (let index = unit.level - 1; index >= 0 && ancestors.length < MAX_BREADCRUMBS; index -= 1) {
+      const level = LEVELS[index];
+      if (humanScale && level.kind === "year" && level.size >= HUMAN_SCALE_YEARS) continue;
+      ancestors.unshift(unitAt(index, center));
+    }
+    if (unit.level < 0) return [];
+    const withinHumanHistory = humanScale && unit.level > HUMAN_LEVEL_INDEX && unit.start >= HUMAN_HISTORY_START_DAY - 1000 * Calendar.DAYS_PER_YEAR;
+    return withinHumanHistory ? [allTime(), humanHistory(), ...ancestors] : [allTime(), ...ancestors];
+  }
+
+  function childrenOf(unit) {
+    const index = unit.level + 1;
+    if (index >= LEVELS.length) return [];
+    const children = [];
+    let day = unit.start;
+    while (day < unit.end && children.length < MAX_CHILDREN) {
+      const child = unitAt(index, day + 0.5);
+      if (child.end <= day) break;
+      children.push(child);
+      day = child.end;
+    }
+    return children;
+  }
+
+  function goToUnit(unit) {
+    const length = Math.max(1, unit.end - unit.start);
+    const padding = length * 0.03;
+    animateTo(unit.start - padding, length + padding * 2, 450);
+  }
+
+  function stepUnit(direction) {
+    const unit = currentUnit();
+    if (unit.level < 0 || unit.human) return;
+    goToUnit(unitAt(unit.level, direction > 0 ? unit.end + 0.5 : unit.start - 0.5));
+  }
+
+  function zoomOutOneLevel() {
+    const ancestors = ancestorsOf(currentUnit());
+    if (ancestors.length) goToUnit(ancestors[ancestors.length - 1]);
+  }
+
+  function zoomInOneLevel() {
+    const unit = currentUnit();
+    if (unit.level < LEVELS.length - 1) goToUnit(unitAt(unit.level + 1, viewCenter()));
+  }
+
+  function capitalized(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function renderNavigator() {
+    const unit = currentUnit();
+    const ancestors = ancestorsOf(unit);
+    const crumbs = ancestors.map((ancestor) => `<button type="button" class="crumb" data-start="${ancestor.start}" data-end="${ancestor.end}">${escapeHtml(unitLabel(ancestor))}</button>`);
+    const crumbsHtml = crumbs.join(`<span class="crumb-separator" aria-hidden="true">›</span>`);
+    if (elements.breadcrumbs.dataset.html !== crumbsHtml) {
+      elements.breadcrumbs.innerHTML = crumbsHtml;
+      elements.breadcrumbs.dataset.html = crumbsHtml;
+    }
+    elements.viewRange.textContent = unitLabel(unit);
+    const steppable = unit.level >= 0 && !unit.human;
+    elements.navPrev.disabled = !steppable || unit.start <= state.minDay;
+    elements.navNext.disabled = !steppable || unit.end >= state.maxDay;
+    const levelWord = steppable ? levelName(unit.level) : "";
+    elements.navPrev.setAttribute("aria-label", `Previous ${levelWord}`);
+    elements.navNext.setAttribute("aria-label", `Next ${levelWord}`);
+    const parent = ancestors[ancestors.length - 1];
+    elements.zoomOut.disabled = !parent;
+    elements.zoomOutLabel.textContent = parent ? capitalized(levelName(parent.level)) : "Zoom out";
+    elements.zoomOut.title = parent ? `Zoom out to ${unitLabel(parent)}` : "";
+    const canZoomIn = unit.level < LEVELS.length - 1;
+    elements.zoomIn.disabled = !canZoomIn;
+    elements.zoomInLabel.textContent = canZoomIn ? capitalized(levelName(unit.level + 1)) : "Zoom in";
+    elements.zoomIn.title = canZoomIn ? `Zoom in to one ${levelName(unit.level + 1)}` : "";
+    renderChildren(unit);
+  }
+
+  function renderChildren(unit) {
+    const children = childrenOf(unit);
+    const filterKey = filterQuery().toString();
+    const key = `${unit.level}:${unit.start}:${filterKey}`;
+    if (state.childCounts.key !== key) {
+      state.childCounts = { key, counts: null };
+      clearTimeout(state.childTimer);
+      if (children.length) {
+        state.childTimer = setTimeout(() => loadChildCounts(key, children), 160);
+      }
+    }
+    const counts = state.childCounts.counts;
+    const highest = counts ? Math.max(1, ...counts) : 1;
+    const center = viewCenter();
+    const html = children
+      .map((child, index) => {
+        const count = counts ? counts[index] : null;
+        const current = center >= child.start && center < child.end;
+        const classes = `child${current ? " is-current" : ""}${count === 0 ? " is-empty" : ""}`;
+        const share = count ? `${Math.max(4, (count / highest) * 100).toFixed(0)}%` : "0%";
+        const countText = count === null ? "…" : `${count.toLocaleString("en-US")} event${count === 1 ? "" : "s"}`;
+        return `<button type="button" class="${classes}" style="--share:${share}" data-start="${child.start}" data-end="${child.end}" title="${escapeHtml(unitLabel(child))}"><span class="child-label">${escapeHtml(unitLabel(child, true))}</span><span class="child-count">${countText}</span></button>`;
+      })
+      .join("");
+    if (elements.children.dataset.html !== html) {
+      elements.children.innerHTML = html;
+      elements.children.dataset.html = html;
+      const current = elements.children.querySelector(".is-current");
+      if (current) current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    elements.children.hidden = children.length === 0;
+  }
+
+  async function loadChildCounts(key, children) {
+    const params = filterQuery();
+    params.set("edges", [...children.map((child) => Math.floor(child.start)), Math.ceil(children[children.length - 1].end)].join(","));
+    try {
+      const response = await fetch(`api/counts?${params}`);
+      const data = await response.json();
+      if (!response.ok || state.childCounts.key !== key) return;
+      state.childCounts = { key, counts: data.counts };
+      scheduleRender();
+    } catch (error) {
+      if (state.childCounts.key === key) state.childCounts = { key, counts: children.map(() => null) };
+    }
+  }
+
+  function renderList() {
+    if (elements.eventList.hidden) return;
+    const viewEnd = state.viewStart + state.viewSpan;
+    const spans = state.spans.filter((span) => span.end >= state.viewStart && span.start <= viewEnd).map((span) => ({ ...span, isSpan: true }));
+    const points = state.points.filter((point) => point.start >= state.viewStart && point.start <= viewEnd);
+    const ongoing = spans.filter((span) => span.start < state.viewStart).sort((a, b) => b.score - a.score);
+    const items = [...spans.filter((span) => span.start >= state.viewStart), ...points].sort((a, b) => a.start - b.start || b.score - a.score);
+    const key = `${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}`;
+    if (key === state.listKey) return;
+    state.listKey = key;
+    const groupLevel = Math.min(LEVELS.length - 1, currentLevelIndex() + 1);
+    const html = [];
+    const listItem = (item) => {
+      const classes = `list-item${item.isSpan ? " is-span" : ""}${item.id === state.selectedId ? " is-selected" : ""}`;
+      return `<button type="button" class="${classes}" data-event-id="${escapeHtml(item.id)}" style="--topic-color:${topicColor(item.topic)}"><span class="list-title">${escapeHtml(item.title)}</span><span class="list-date">${escapeHtml(item.date)}</span></button>`;
+    };
+    let group = null;
+    for (const item of items) {
+      const label = unitLabel(unitAt(groupLevel, item.start));
+      if (label !== group) {
+        group = label;
+        html.push(`<div class="list-group">${escapeHtml(label)}</div>`);
+      }
+      html.push(listItem(item));
+    }
+    if (!items.length && !ongoing.length) {
+      html.push(`<p class="list-more">${state.fetching ? "Fetching this period from Wikipedia…" : "Nothing recorded here yet."}</p>`);
+    } else if (state.inView > points.length + spans.length) {
+      const hidden = (state.inView - points.length - spans.length).toLocaleString("en-US");
+      html.push(`<p class="list-more">${hidden} more in this period. Pick a smaller period above or zoom in to see them.</p>`);
+    }
+    if (ongoing.length) {
+      html.push(`<div class="list-group">Also ongoing</div>`, ...ongoing.map(listItem));
+    }
+    elements.eventListItems.innerHTML = html.join("");
+  }
+
+  function highlightEvent(eventId, on) {
+    for (const key of [`card:${eventId}`, `span:${eventId}`]) {
+      const element = elementCache.get(key);
+      if (element) element.classList.toggle("is-hovered", on);
+    }
+  }
+
+  function setListOpen(open) {
+    elements.eventList.hidden = !open;
+    elements.listToggle.setAttribute("aria-pressed", String(open));
+    state.listKey = null;
+    scheduleRender();
+  }
+
+  function handleNavigationKey(event) {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      if (event.shiftKey) setView(state.viewStart + direction * state.viewSpan * 0.15, state.viewSpan);
+      else stepUnit(direction);
+    } else if (event.key === "ArrowUp" || event.key === "-" || event.key === "_") {
+      zoomOutOneLevel();
+    } else if (event.key === "ArrowDown" || event.key === "+" || event.key === "=") {
+      zoomInOneLevel();
+    } else {
+      return false;
+    }
+    event.preventDefault();
+    return true;
+  }
+
+  function attachNavigatorHandlers() {
+    elements.navPrev.addEventListener("click", () => stepUnit(-1));
+    elements.navNext.addEventListener("click", () => stepUnit(1));
+    elements.zoomOut.addEventListener("click", zoomOutOneLevel);
+    elements.zoomIn.addEventListener("click", zoomInOneLevel);
+    for (const container of [elements.breadcrumbs, elements.children]) {
+      container.addEventListener("click", (event) => {
+        const target = event.target.closest("[data-start]");
+        if (target) goToUnit({ start: parseFloat(target.dataset.start), end: parseFloat(target.dataset.end) });
+      });
+    }
+    elements.listToggle.addEventListener("click", () => setListOpen(elements.eventList.hidden));
+    elements.eventListItems.addEventListener("click", (event) => {
+      const item = event.target.closest("[data-event-id]");
+      if (item) selectEvent(item.dataset.eventId);
+    });
+    elements.eventListItems.addEventListener("pointerover", (event) => {
+      const item = event.target.closest("[data-event-id]");
+      if (item) highlightEvent(item.dataset.eventId, true);
+    });
+    elements.eventListItems.addEventListener("pointerout", (event) => {
+      const item = event.target.closest("[data-event-id]");
+      if (item) highlightEvent(item.dataset.eventId, false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.target === document.body) handleNavigationKey(event);
+    });
+    setListOpen(window.innerWidth > LIST_OPEN_MIN_WIDTH);
   }
 
   function render() {
@@ -279,7 +670,10 @@
     for (const item of spanLayout.placed) {
       const element = reuseElement(`span:${item.span.id}`, () => createSpanElement(item.span));
       element.style.transform = `translate(${item.left.toFixed(1)}px, ${(item.lane * SPAN_LANE_HEIGHT).toFixed(0)}px)`;
-      element.style.width = `${Math.max(8, item.right - item.left).toFixed(1)}px`;
+      const width = Math.max(8, item.right - item.left);
+      element.style.width = `${width.toFixed(1)}px`;
+      element.classList.toggle("is-narrow", width < SPAN_LABEL_MIN_WIDTH);
+      element.classList.toggle("is-compact", width < spanLabelWidth(item.span));
       element.classList.toggle("is-open-left", item.openLeft);
       element.classList.toggle("is-selected", item.span.id === state.selectedId);
     }
@@ -290,12 +684,13 @@
       card.style.transform = `translate(${item.left.toFixed(1)}px, ${item.top.toFixed(0)}px)`;
       card.style.width = `${item.width}px`;
       card.classList.toggle("align-right", item.alignRight);
+      card.classList.toggle("is-major", item.major);
       card.classList.toggle("is-selected", item.event.id === state.selectedId);
       const stem = reuseElement(`stem:${item.event.id}`, () => createDecoration("event-stem", item.event));
       stem.style.transform = `translate(${item.x.toFixed(1)}px, ${(item.top + CARD_HEIGHT).toFixed(0)}px)`;
       stem.style.height = `${Math.max(0, pointLayout.axisTop - item.top - CARD_HEIGHT)}px`;
       const dot = reuseElement(`dot:${item.event.id}`, () => createDecoration("event-dot", item.event));
-      dot.style.transform = `translate(${item.x.toFixed(1)}px, ${(pointLayout.axisTop - 5).toFixed(0)}px)`;
+      dot.style.transform = `translate(${item.x.toFixed(1)}px, ${(pointLayout.axisTop - 3.5).toFixed(1)}px)`;
     }
 
     for (const [key, element] of elementCache) {
@@ -311,16 +706,19 @@
     }
     elements.axis.innerHTML = axisParts.join("");
 
-    elements.viewRange.textContent = Calendar.describeRange(state.viewStart, state.viewStart + state.viewSpan);
     const visibleCount = spanLayout.placed.length + pointLayout.placed.length;
     if (state.loadError) {
       elements.inViewCount.textContent = `Could not load events (${state.loadError}); retrying…`;
     } else if (state.inView !== null) {
+      const total = state.inView.toLocaleString("en-US");
       const fetching = state.fetching
         ? ` · fetching ${state.fetching} decade${state.fetching === 1 ? "" : "s"} from Wikipedia…`
         : "";
-      elements.inViewCount.textContent = `${visibleCount} shown of ${state.inView.toLocaleString("en-US")} in view${fetching}`;
+      elements.inViewCount.textContent = `Showing ${headingForView()} · ${visibleCount < state.inView ? `${visibleCount} of ${total}` : total} event${state.inView === 1 ? "" : "s"}${fetching}`;
     }
+    renderNavigator();
+    renderList();
+    renderOverview();
     const nothingVisible = state.inView !== null && visibleCount === 0 && pointLayout.unplaced.length === 0;
     elements.emptyMessage.hidden = !nothingVisible;
     if (nothingVisible) {
@@ -335,10 +733,10 @@
   function createSpanElement(span) {
     const element = document.createElement("button");
     element.type = "button";
-    element.className = "span-bar";
+    element.className = "stratum";
     element.dataset.eventId = span.id;
     element.style.setProperty("--topic-color", topicColor(span.topic));
-    element.innerHTML = `<span class="span-text">${escapeHtml(span.title)}<span class="span-date">${escapeHtml(span.date)}</span></span>`;
+    element.innerHTML = `<span class="stratum-label">${escapeHtml(span.title)}<span class="stratum-date">${escapeHtml(span.date)}</span></span>`;
     element.title = `${span.title} (${span.date})`;
     elements.spanLayer.appendChild(element);
     return element;
@@ -347,10 +745,10 @@
   function createCardElement(event) {
     const element = document.createElement("button");
     element.type = "button";
-    element.className = "event-card";
+    element.className = "event-flag";
     element.dataset.eventId = event.id;
     element.style.setProperty("--topic-color", topicColor(event.topic));
-    element.innerHTML = `<span class="card-title">${escapeHtml(event.title)}</span><span class="card-date">${escapeHtml(event.date)}</span>`;
+    element.innerHTML = `<span class="flag-title">${escapeHtml(event.title)}</span><span class="flag-date">${escapeHtml(event.date)}</span>`;
     element.title = `${event.title} (${event.date})`;
     elements.pointLayer.appendChild(element);
     return element;
@@ -406,7 +804,7 @@
     const controller = new AbortController();
     state.inFlight = controller;
     const serial = ++state.requestSerial;
-    elements.loading.hidden = false;
+    elements.progress.hidden = false;
     try {
       const response = await fetch(`api/events?${params}`, { signal: controller.signal });
       const data = await response.json();
@@ -437,7 +835,7 @@
     } finally {
       if (serial === state.requestSerial) {
         state.inFlight = null;
-        elements.loading.hidden = true;
+        elements.progress.hidden = true;
       }
     }
   }
@@ -561,14 +959,11 @@
     });
 
     elements.stage.addEventListener("keydown", (event) => {
-      const step = state.viewSpan * 0.15;
-      if (event.key === "ArrowLeft") setView(state.viewStart - step, state.viewSpan);
-      else if (event.key === "ArrowRight") setView(state.viewStart + step, state.viewSpan);
-      else if (event.key === "+" || event.key === "=") zoomAround(state.width / 2, 0.7);
-      else if (event.key === "-" || event.key === "_") zoomAround(state.width / 2, 1 / 0.7);
-      else if (event.key === "Enter" && event.target.dataset.eventId) selectEvent(event.target.dataset.eventId);
-      else return;
-      event.preventDefault();
+      if (handleNavigationKey(event)) return;
+      if (event.key === "Enter" && event.target.dataset.eventId) {
+        event.preventDefault();
+        selectEvent(event.target.dataset.eventId);
+      }
     });
   }
 
@@ -577,7 +972,7 @@
     scheduleRender();
     scheduleHashUpdate();
     elements.detailPanel.hidden = false;
-    elements.detailContent.innerHTML = `<p class="detail-date">Loading…</p>`;
+    elements.detailContent.innerHTML = `<p class="detail-kicker">Loading…</p>`;
     try {
       const response = await fetch(`api/event?id=${encodeURIComponent(eventId)}`);
       if (!response.ok) throw new Error("This event is no longer in the database.");
@@ -610,8 +1005,8 @@
 
   function renderDetail(detail) {
     const sections = [];
+    sections.push(`<p class="detail-kicker">${escapeHtml(detail.date)}</p>`);
     sections.push(`<h2>${escapeHtml(detail.title)}</h2>`);
-    sections.push(`<p class="detail-date">${escapeHtml(detail.date)}${detail.span ? " · span" : ""}</p>`);
     if (detail.description) {
       sections.push(`<p class="detail-description">${escapeHtml(detail.description)}</p>`);
     }
@@ -622,7 +1017,8 @@
       sections.push(`<p class="detail-license">${attribution}</p>`);
     }
     if (detail.parents.length) {
-      sections.push(`<div class="detail-section"><h3>Part of</h3><div class="detail-chips">${detail.parents.map((parent) => chip("parent", parent.qid, parent.label)).join("")}</div></div>`);
+      const parentItems = detail.parents.map((parent) => `<li class="parent-item${parent.weak ? " is-weak" : ""}">${chip("parent", parent.qid, parent.label)}<span class="parent-reason">${escapeHtml(parent.reason)}</span></li>`);
+      sections.push(`<div class="detail-section"><h3>Part of</h3><ul class="parent-list">${parentItems.join("")}</ul></div>`);
     }
     if (detail.subject && detail.span) {
       sections.push(`<div class="detail-section"><h3>Explore inside</h3><div class="detail-chips">${chip("parent", detail.subject.qid, detail.subject.label, "show its parts", detail.start, detail.end)}</div></div>`);
@@ -680,7 +1076,7 @@
     elements.activeFilters.innerHTML = FILTER_TYPES.filter((type) => state.filters[type])
       .map(
         (type) =>
-          `<span class="filter-chip"><span class="chip-type">${FILTER_TYPE_NAMES[type]}:</span> ${escapeHtml(state.filterLabels[type] || state.filters[type])}<button type="button" data-remove-filter="${type}" aria-label="Remove ${FILTER_TYPE_NAMES[type]} filter">×</button></span>`,
+          `<span class="filter-tag">${FILTER_TYPE_NAMES[type]} <b>${escapeHtml(state.filterLabels[type] || state.filters[type])}</b><button type="button" data-remove-filter="${type}" aria-label="Remove ${FILTER_TYPE_NAMES[type]} filter">×</button></span>`,
       )
       .join("");
   }
@@ -700,49 +1096,56 @@
     renderFilterChips();
   }
 
+  function jumpOptionHtml(query) {
+    const target = query ? Calendar.parseJump(query) : null;
+    if (!target) return "";
+    return `<div class="search-group">Go to</div><button type="button" role="option" class="search-option is-jump" data-jump-day="${target.day}" data-jump-span="${target.spanDays}"><span class="option-label">${escapeHtml(query)}</span><span class="option-meta">↵</span></button>`;
+  }
+
   function facetOptionsHtml(data) {
     const groups = [
-      ["Larger events", data.parents, (item) => `${item.count} events`],
-      ["People", data.people, (item) => `${item.count} events`],
-      ["Topics", data.topics, (item) => `${item.count} events`],
+      ["Larger events", data.parents, (item) => `${item.count.toLocaleString("en-US")} events`],
+      ["People", data.people, (item) => `${item.count.toLocaleString("en-US")} events`],
+      ["Topics", data.topics, (item) => `${item.count.toLocaleString("en-US")} events`],
       ["Periods", data.periods, (item) => item.detail],
     ];
     const html = [];
-    let index = 0;
-    for (const [title, items, detail] of groups) {
+    for (const [title, items, meta] of groups) {
       if (!items.length) continue;
-      html.push(`<div class="filter-group-title">${title}</div>`);
+      html.push(`<div class="search-group">${title}</div>`);
       for (const item of items) {
         const bounds = item.start !== undefined && item.start !== null ? ` data-start="${item.start}" data-end="${item.end}"` : "";
-        const description = item.type === "period" ? "" : item.detail ? `<small>${escapeHtml(item.detail)}</small>` : "";
+        const description = item.type !== "period" && item.detail ? `<small>${escapeHtml(item.detail)}</small>` : "";
         html.push(
-          `<button type="button" role="option" class="filter-option" data-index="${index}" data-filter-type="${item.type}" data-value="${escapeHtml(item.value)}" data-label="${escapeHtml(item.label)}"${bounds}><span>${escapeHtml(item.label)}${description}</span><span class="count">${escapeHtml(detail(item))}</span></button>`,
+          `<button type="button" role="option" class="search-option" data-filter-type="${item.type}" data-value="${escapeHtml(item.value)}" data-label="${escapeHtml(item.label)}"${bounds}><span class="option-label">${escapeHtml(item.label)}${description}</span><span class="option-meta">${escapeHtml(meta(item))}</span></button>`,
         );
-        index += 1;
       }
     }
-    return html.length ? html.join("") : `<div class="filter-empty">Nothing matches. Try a war, a person, or a topic like “Space”.</div>`;
+    return html.join("");
   }
 
-  async function updateFacetResults() {
+  async function updateSearchResults() {
     const serial = ++state.facetSerial;
-    const query = elements.filterInput.value.trim();
+    const query = elements.searchInput.value.trim();
+    let html = jumpOptionHtml(query);
     try {
       const response = await fetch(`api/facets?q=${encodeURIComponent(query)}`);
       const data = await response.json();
       if (serial !== state.facetSerial) return;
-      elements.filterResults.innerHTML = facetOptionsHtml(data);
-      elements.filterResults.hidden = false;
-      elements.filterInput.setAttribute("aria-expanded", "true");
-      state.activeOption = -1;
+      html += facetOptionsHtml(data);
     } catch (error) {
-      elements.filterResults.innerHTML = `<div class="filter-empty">Could not search filters.</div>`;
+      if (serial !== state.facetSerial) return;
+      html += `<div class="search-empty">Could not search events, people or topics.</div>`;
     }
+    elements.searchResults.innerHTML = html || `<div class="search-empty">Nothing matches. Try a year like 1066, a war, a person, or a topic like Space.</div>`;
+    elements.searchResults.hidden = false;
+    elements.searchInput.setAttribute("aria-expanded", "true");
+    state.activeOption = -1;
   }
 
-  function closeFacetResults() {
-    elements.filterResults.hidden = true;
-    elements.filterInput.setAttribute("aria-expanded", "false");
+  function closeSearchResults() {
+    elements.searchResults.hidden = true;
+    elements.searchInput.setAttribute("aria-expanded", "false");
   }
 
   function activateFilterButton(button) {
@@ -751,29 +1154,148 @@
     applyFilter(button.dataset.filterType, button.dataset.value, button.dataset.label, start, end);
   }
 
-  function attachControlHandlers() {
-    elements.jumpForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const target = Calendar.parseJump(elements.jumpInput.value);
-      if (!target) {
-        elements.jumpInput.setCustomValidity("Try 1942, 4 June 1942, 1942-06-04, 44 BCE, or 66 million years ago");
-        elements.jumpInput.reportValidity();
-        return;
-      }
-      elements.jumpInput.setCustomValidity("");
-      animateTo(target.day - target.spanDays / 2, target.spanDays, 700);
-    });
-    elements.jumpInput.addEventListener("input", () => elements.jumpInput.setCustomValidity(""));
+  function chooseSearchOption(option) {
+    if (option.dataset.jumpDay !== undefined) {
+      const day = parseFloat(option.dataset.jumpDay);
+      const span = parseFloat(option.dataset.jumpSpan);
+      animateTo(day - span / 2, span, 700);
+    } else {
+      activateFilterButton(option);
+    }
+    elements.searchInput.value = "";
+    closeSearchResults();
+    elements.searchInput.blur();
+  }
 
-    elements.filterInput.addEventListener("focus", updateFacetResults);
-    elements.filterInput.addEventListener("input", () => {
-      clearTimeout(state.facetTimer);
-      state.facetTimer = setTimeout(updateFacetResults, 140);
+  function overviewRange() {
+    const fullSpan = state.maxDay - state.minDay;
+    const span = Math.min(fullSpan, Math.max(state.viewSpan * OVERVIEW_CONTEXT, 60));
+    const center = state.viewStart + state.viewSpan / 2;
+    const start = Math.min(Math.max(center - span / 2, state.minDay), state.maxDay - span);
+    return { start, end: start + span, full: span >= fullSpan };
+  }
+
+  function overviewIsStale() {
+    const overview = state.overview;
+    if (!overview) return true;
+    if (overview.filterKey !== filterQuery().toString()) return true;
+    if (state.overviewDragging) return false;
+    const span = overview.end - overview.start;
+    const viewEnd = state.viewStart + state.viewSpan;
+    if (state.viewStart < overview.start || viewEnd > overview.end) return true;
+    if (state.viewSpan > span / 4 && !overview.full) return true;
+    return state.viewSpan < span / (OVERVIEW_CONTEXT * 3);
+  }
+
+  function refreshOverview() {
+    clearTimeout(state.overviewTimer);
+    const range = overviewRange();
+    const filterKey = filterQuery().toString();
+    state.overview = { ...range, filterKey, counts: null };
+    state.overviewTimer = setTimeout(async () => {
+      const serial = ++state.overviewSerial;
+      const params = filterQuery();
+      params.set("start", Math.floor(range.start));
+      params.set("end", Math.ceil(range.end));
+      params.set("bins", OVERVIEW_BINS);
+      try {
+        const response = await fetch(`api/density?${params}`);
+        const data = await response.json();
+        if (serial !== state.overviewSerial || !response.ok) return;
+        if (state.overview && state.overview.start === range.start && state.overview.filterKey === filterKey) {
+          state.overview.counts = data.counts;
+          drawOverviewChart();
+        }
+      } catch (error) {
+        if (serial === state.overviewSerial) elements.overviewChart.innerHTML = "";
+      }
+    }, 220);
+    elements.overviewChart.innerHTML = "";
+  }
+
+  function drawOverviewChart() {
+    const counts = state.overview.counts;
+    const highest = Math.log1p(Math.max(1, ...counts));
+    const bars = counts
+      .map((count, index) => {
+        if (!count) return "";
+        const height = Math.max(6, (Math.log1p(count) / highest) * 100);
+        return `M${index} 100V${(100 - height).toFixed(1)}H${index + 0.72}V100Z`;
+      })
+      .join("");
+    elements.overviewChart.setAttribute("viewBox", `0 0 ${counts.length} 100`);
+    elements.overviewChart.innerHTML = `<path d="${bars}"/>`;
+  }
+
+  function overviewLabel(day, span) {
+    return span > 3 * DAYS_PER_YEAR ? Calendar.describeYear(day) : Calendar.describeDay(day);
+  }
+
+  function renderOverview() {
+    if (overviewIsStale()) refreshOverview();
+    const overview = state.overview;
+    const span = overview.end - overview.start;
+    const left = ((state.viewStart - overview.start) / span) * 100;
+    const width = (state.viewSpan / span) * 100;
+    const clampedLeft = Math.min(100, Math.max(0, left));
+    elements.overviewWindow.style.left = `${clampedLeft}%`;
+    elements.overviewWindow.style.width = `${Math.max(0, Math.min(100 - clampedLeft, left + width - clampedLeft))}%`;
+    elements.overviewStart.textContent = overviewLabel(overview.start, span);
+    elements.overviewEnd.textContent = overviewLabel(overview.end, span);
+  }
+
+  function attachOverviewHandlers() {
+    let drag = null;
+    const dayAt = (clientX) => {
+      const bounds = elements.overview.getBoundingClientRect();
+      const overview = state.overview;
+      return overview.start + ((clientX - bounds.left) / bounds.width) * (overview.end - overview.start);
+    };
+    elements.overview.addEventListener("pointerdown", (event) => {
+      if (!state.overview || (event.button !== 0 && event.pointerType === "mouse")) return;
+      stopAnimation();
+      elements.overview.setPointerCapture(event.pointerId);
+      if (event.target !== elements.overviewWindow) {
+        setView(dayAt(event.clientX) - state.viewSpan / 2, state.viewSpan);
+      }
+      drag = { startDay: dayAt(event.clientX), startView: state.viewStart };
+      state.overviewDragging = true;
+      elements.overview.classList.add("is-dragging");
     });
-    elements.filterInput.addEventListener("keydown", (event) => {
-      const options = [...elements.filterResults.querySelectorAll(".filter-option")];
+    elements.overview.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      setView(drag.startView + dayAt(event.clientX) - drag.startDay, state.viewSpan);
+    });
+    const finish = () => {
+      if (!drag) return;
+      drag = null;
+      state.overviewDragging = false;
+      elements.overview.classList.remove("is-dragging");
+      scheduleRender();
+      scheduleFetch(true);
+    };
+    elements.overview.addEventListener("pointerup", finish);
+    elements.overview.addEventListener("pointercancel", finish);
+    elements.overview.addEventListener("keydown", (event) => {
+      const step = state.viewSpan * 0.5;
+      if (event.key === "ArrowLeft") setView(state.viewStart - step, state.viewSpan);
+      else if (event.key === "ArrowRight") setView(state.viewStart + step, state.viewSpan);
+      else return;
+      event.preventDefault();
+    });
+  }
+
+  function attachControlHandlers() {
+    elements.searchInput.addEventListener("focus", updateSearchResults);
+    elements.searchInput.addEventListener("input", () => {
+      clearTimeout(state.facetTimer);
+      state.facetTimer = setTimeout(updateSearchResults, 120);
+    });
+    elements.searchInput.addEventListener("keydown", (event) => {
+      const options = [...elements.searchResults.querySelectorAll(".search-option")];
       if (event.key === "Escape") {
-        closeFacetResults();
+        closeSearchResults();
+        elements.searchInput.blur();
         return;
       }
       if (!options.length) return;
@@ -785,22 +1307,15 @@
         options[state.activeOption].scrollIntoView({ block: "nearest" });
       } else if (event.key === "Enter") {
         event.preventDefault();
-        const option = options[Math.max(0, state.activeOption)];
-        activateFilterButton(option);
-        elements.filterInput.value = "";
-        closeFacetResults();
+        chooseSearchOption(options[Math.max(0, state.activeOption)]);
       }
     });
-    elements.filterResults.addEventListener("mousedown", (event) => event.preventDefault());
-    elements.filterResults.addEventListener("click", (event) => {
-      const option = event.target.closest(".filter-option");
-      if (!option) return;
-      activateFilterButton(option);
-      elements.filterInput.value = "";
-      closeFacetResults();
-      elements.filterInput.blur();
+    elements.searchResults.addEventListener("mousedown", (event) => event.preventDefault());
+    elements.searchResults.addEventListener("click", (event) => {
+      const option = event.target.closest(".search-option");
+      if (option) chooseSearchOption(option);
     });
-    elements.filterInput.addEventListener("blur", () => setTimeout(closeFacetResults, 120));
+    elements.searchInput.addEventListener("blur", () => setTimeout(closeSearchResults, 120));
 
     elements.activeFilters.addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove-filter]");
@@ -825,9 +1340,19 @@
       }
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !elements.detailPanel.hidden && document.activeElement !== elements.filterInput) closeDetail();
+      const typing = event.target.closest && event.target.closest("input, textarea");
+      if (event.key === "/" && !typing) {
+        event.preventDefault();
+        elements.searchInput.focus();
+      } else if (event.key === "Escape" && !elements.detailPanel.hidden && !typing) {
+        closeDetail();
+      }
     });
 
+    elements.homeLink.addEventListener("click", (event) => {
+      event.preventDefault();
+      showNamedView("human");
+    });
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => showNamedView(button.dataset.view));
     });
@@ -867,8 +1392,8 @@
         elements.summary.textContent = "This timeline has no events yet.";
       } else {
         const pages = meta.yearPages.length;
-        elements.summary.textContent = `${meta.totalEvents.toLocaleString("en-US")} events from ${meta.first.label} to ${meta.last.label} · ${meta.wikidataItems.toLocaleString("en-US")} Wikidata items and ${pages} Wikipedia year page${pages === 1 ? "" : "s"}`;
-        elements.summary.title = `Year pages: ${meta.yearPages.join(", ")}`;
+        elements.summary.textContent = `${meta.totalEvents.toLocaleString("en-US")} events · ${meta.first.label} to ${meta.last.label}`;
+        elements.summary.title = `${meta.wikidataItems.toLocaleString("en-US")} Wikidata items and ${pages} Wikipedia year page${pages === 1 ? "" : "s"}`;
       }
       const lastSync = formatTimestamp(meta.lastSync);
       const snapshot = formatTimestamp(meta.starterSnapshot);
@@ -884,6 +1409,8 @@
   async function start() {
     attachPointerHandlers();
     attachControlHandlers();
+    attachOverviewHandlers();
+    attachNavigatorHandlers();
     await loadMeta();
     state.width = Math.max(1, elements.stage.clientWidth);
     state.height = Math.max(1, elements.stage.clientHeight);

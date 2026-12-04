@@ -76,6 +76,10 @@ const Calendar = (() => {
     return `${day} ${MONTH_SHORT[month - 1]} ${formatHistoricalYear(historical)}`;
   }
 
+  function describeYear(days) {
+    return formatHistoricalYear(historicalFromAstronomical(civilFromDays(days).year));
+  }
+
   function describeRange(startDay, endDay) {
     const spanYears = (endDay - startDay) / DAYS_PER_YEAR;
     const start = civilFromDays(startDay);
@@ -257,6 +261,7 @@ const Calendar = (() => {
     civilFromDays,
     astronomicalFromHistorical,
     describeDay,
+    describeYear,
     describeRange,
     ticks,
     parseJump,

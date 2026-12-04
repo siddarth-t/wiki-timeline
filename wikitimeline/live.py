@@ -12,6 +12,7 @@ QUEUE_LIMIT = 24
 RETRY_AFTER_SECONDS = 600
 LINKED_EVENT_MIN_SITELINKS = 20
 LINKED_EVENTS_PER_TILE = 12
+UNLINKED = "unlinked"
 
 
 def current_year():
@@ -40,11 +41,20 @@ def tile_titles(tile, last_year):
     return [yearpages.year_page_title(timescale.historical_year(year)) for year in years]
 
 
-def stored_titles(connection, titles):
+def title_statuses(connection, titles):
     placeholders = ", ".join("?" for _ in titles)
-    return {row[0] for row in connection.execute(
-        f"SELECT identifier FROM sources WHERE kind = 'enwiki_year' AND status != 'unlinked' AND identifier IN ({placeholders})",
-        titles,
+    return {row[0]: row[1] for row in connection.execute(
+        f"SELECT identifier, status FROM sources WHERE kind = 'enwiki_year' AND identifier IN ({placeholders})", titles,
+    )}
+
+
+def unlinked_pages(connection, titles):
+    placeholders = ", ".join("?" for _ in titles)
+    return {row[0]: (row[1], row[2]) for row in connection.execute(
+        f"""SELECT sources.identifier, sources.revision, source_documents.content FROM sources
+            JOIN source_documents ON source_documents.source_key = sources.source_key
+            WHERE sources.kind = 'enwiki_year' AND sources.status = ? AND sources.identifier IN ({placeholders})""",
+        (UNLINKED, *titles),
     )}
 
 
@@ -52,103 +62,137 @@ def ignore(*_):
     pass
 
 
-def fill_tile(client, connection, titles):
-    pages = importer.fetch_year_pages(client, connection, titles, ignore)
-    if not pages:
-        return 0
-    cached = database.cached_title_qids(connection, importer.year_page_links(pages))
-    for title, (revision, wikitext) in pages.items():
-        importer.store_year_page(connection, title, revision, wikitext, cached, ignore)
-    mark_pages(connection, pages, "unlinked")
-    derive.rebuild_derived(connection, ignore)
-    linked = importer.link_year_pages(client, connection, pages, ignore)
-    mark_pages(connection, pages, "unlinked")
-    importer.import_linked_events(client, connection, linked, LINKED_EVENT_MIN_SITELINKS, LINKED_EVENTS_PER_TILE, ignore)
-    importer.ensure_ancestors(client, connection, ignore, rounds=2, starting=linked)
-    importer.ensure_class_labels(client, connection, ignore)
-    derive.rebuild_derived(connection, ignore)
-    mark_pages(connection, pages, "active")
-    return len(pages)
-
-
-def mark_pages(connection, pages, status):
+def mark_pages(connection, titles, status):
     with connection:
         connection.executemany(
-            "UPDATE sources SET status = ? WHERE source_key = ?", [(status, f"enwiki:{title}") for title in pages],
+            "UPDATE sources SET status = ? WHERE source_key = ?", [(status, f"enwiki:{title}") for title in titles],
         )
 
 
+def download_stage(client, connection, titles, job):
+    statuses = title_statuses(connection, titles)
+    pages = importer.fetch_year_pages(client, connection, [title for title in titles if title not in statuses], ignore)
+    if pages:
+        cached = database.cached_title_qids(connection, importer.year_page_links(pages))
+        for title, (revision, wikitext) in pages.items():
+            importer.store_year_page(connection, title, revision, wikitext, cached, ignore)
+        mark_pages(connection, pages, UNLINKED)
+        derive.rebuild_derived(connection, ignore)
+    job["stored"] = len(pages)
+    return bool(unlinked_pages(connection, titles))
+
+
+def link_stage(client, connection, titles, job):
+    pages = unlinked_pages(connection, titles)
+    job["linked"] = importer.link_year_pages(client, connection, pages, ignore)
+    mark_pages(connection, pages, UNLINKED)
+    derive.rebuild_derived(connection, ignore)
+    return True
+
+
+def linked_events_stage(client, connection, titles, job):
+    importer.import_linked_events(client, connection, job.get("linked", set()), LINKED_EVENT_MIN_SITELINKS, LINKED_EVENTS_PER_TILE, ignore)
+    return True
+
+
+def finish_stage(client, connection, titles, job):
+    importer.ensure_ancestors(client, connection, ignore, rounds=2, starting=job.get("linked", set()))
+    importer.ensure_class_labels(client, connection, ignore)
+    derive.rebuild_derived(connection, ignore)
+    mark_pages(connection, unlinked_pages(connection, titles), "active")
+    return True
+
+
+STAGES = (download_stage, link_stage, linked_events_stage, finish_stage)
+
+
 class LiveFetcher:
-    def __init__(self, database_path, log=print, client_factory=wikimedia.WikimediaClient, fill=fill_tile):
+    def __init__(self, database_path, log=print, client_factory=wikimedia.WikimediaClient, stages=STAGES):
         self.database_path = database_path
         self.log = log
         self.client_factory = client_factory
-        self.fill = fill
+        self.stages = stages
         self.condition = threading.Condition()
-        self.queue = []
+        self.jobs = []
         self.active = None
         self.finished = set()
         self.failed_at = {}
         self.thread = None
 
+    def in_progress(self):
+        return {job["tile"] for job in self.jobs} | ({self.active} if self.active is not None else set())
+
     def request(self, connection, start_day, end_day):
         last_year = current_year()
         with self.condition:
             tiles = [tile for tile in tiles_for_view(start_day, end_day, last_year) if tile not in self.finished]
-            in_progress = {self.active, *self.queue}
-        missing = []
+            busy = self.in_progress()
+        pending = []
+        new_jobs = []
         for tile in tiles:
+            if tile in busy:
+                pending.append(tile)
+                continue
             titles = tile_titles(tile, last_year)
-            if tile not in in_progress and len(stored_titles(connection, titles)) == len(titles):
+            statuses = title_statuses(connection, titles)
+            if len(statuses) == len(titles) and UNLINKED not in statuses.values():
                 with self.condition:
                     self.finished.add(tile)
             else:
-                missing.append(tile)
+                new_jobs.append({"tile": tile, "stage": 0 if len(statuses) < len(titles) else 1})
         now = time.monotonic()
         with self.condition:
-            wanted = [tile for tile in missing if now - self.failed_at.get(tile, -RETRY_AFTER_SECONDS) >= RETRY_AFTER_SECONDS]
-            for tile in reversed(wanted):
-                if tile in self.queue:
-                    self.queue.remove(tile)
-                if tile != self.active:
-                    self.queue.append(tile)
-            del self.queue[:-QUEUE_LIMIT]
-            if self.queue:
+            new_jobs = [job for job in new_jobs if now - self.failed_at.get(job["tile"], -RETRY_AFTER_SECONDS) >= RETRY_AFTER_SECONDS]
+            for tile in reversed(pending):
+                queued = next((job for job in self.jobs if job["tile"] == tile), None)
+                if queued:
+                    self.jobs.remove(queued)
+                    self.jobs.append(queued)
+            self.jobs.extend(reversed(new_jobs))
+            del self.jobs[:-QUEUE_LIMIT]
+            if self.jobs:
                 self.start()
                 self.condition.notify()
-            return len(wanted)
+            return len(pending) + len(new_jobs)
 
     def start(self):
         if self.thread is None:
             self.thread = threading.Thread(target=self.run, name="live-fetch", daemon=True)
             self.thread.start()
 
-    def next_tile(self):
+    def next_job(self):
         with self.condition:
-            while not self.queue:
+            while not self.jobs:
                 self.condition.wait()
-            self.active = self.queue.pop()
-            return self.active
+            downloads = [job for job in self.jobs if job["stage"] == 0]
+            job = downloads[-1] if downloads else self.jobs[-1]
+            self.jobs.remove(job)
+            self.active = job["tile"]
+            return job
 
     def run(self):
         connection = database.connect(self.database_path)
         client = self.client_factory(log=self.log)
         while True:
-            tile = self.next_tile()
-            last_year = current_year()
-            titles = tile_titles(tile, last_year)
+            job = self.next_job()
+            titles = tile_titles(job["tile"], current_year())
             label = f"{titles[0]} to {titles[-1]}"
-            succeeded = False
             try:
-                waiting = [title for title in titles if title not in stored_titles(connection, titles)]
-                stored = self.fill(client, connection, waiting)
-                self.log(f"Fetched {label} from Wikipedia ({stored} year pages)")
-                succeeded = True
+                more = self.stages[job["stage"]](client, connection, titles, job)
+                if job["stage"] == 0:
+                    self.log(f"Fetched {label} from Wikipedia ({job.get('stored', 0)} year pages)")
+                job["stage"] += 1
+                done = not more or job["stage"] >= len(self.stages)
+                if done and job["stage"] > 1:
+                    self.log(f"Linked {label} to Wikidata")
             except Exception as error:
                 self.log(f"Could not fetch {label}: {error}; will retry later")
+                done = None
             with self.condition:
-                if succeeded:
-                    self.finished.add(tile)
+                if done is None:
+                    self.failed_at[job["tile"]] = time.monotonic()
+                elif done:
+                    self.finished.add(job["tile"])
                 else:
-                    self.failed_at[tile] = time.monotonic()
+                    self.jobs.append(job)
                 self.active = None

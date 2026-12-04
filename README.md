@@ -28,12 +28,14 @@ py timeline.py load-starter --replace
 
 ### Using the timeline
 
-- **Pan**: drag the timeline, use a horizontal scroll gesture, or press the left and right arrow keys.
-- **Zoom**: scroll or pinch over the timeline. Zooming keeps the point under the pointer fixed. Double-click to zoom in, Shift+double-click to zoom out, or press `+` and `-`.
-- **Jump**: type a year or date into the jump box, for example `1942`, `4 June 1942`, `June 4, 1942`, `1942-06-04`, `44 BCE`, `66 million years ago`, or `13.8 billion years ago`.
-- **Filter**: type in the filter box to find a larger event (World War II, Pacific War…), a person, a topic, or a period. Filters combine. Choosing a larger event or a period also zooms to it.
-- **Details**: click an event to see its date or range, description, people, topics, the larger events it belongs to, and links to its sources. Chips in the details panel apply filters.
-- The quick buttons switch between Big Bang to now, Earth's history, human history, and 1939–1945.
+- **Step through periods**: the title above the timeline names the period you are in (Human history, 20th century, 1940s, 1942, June 1942…). The ◀ ▶ buttons, or the left and right arrow keys, go to the previous or next one. The breadcrumbs above the title go back out to any larger period.
+- **Zoom one level at a time**: the zoom buttons are named after the level they go to (for example "− Decade" and "+ Month"). The up and down arrow keys do the same. The row of smaller periods under the title shows how many events each holds; click one to go into it.
+- **List**: the panel beside the timeline lists the events in view in date order, grouped by the next smaller period. Click one to open it; hover to find it on the timeline. The List button shows or hides it.
+- **Pan and zoom freely**: drag the timeline, or scroll or pinch over it. Zooming keeps the point under the pointer fixed. Shift with the left and right arrow keys pans a little.
+- **Search** (press `/` to focus it): type a year or date to go there, for example `1942`, `4 June 1942`, `1942-06-04`, `44 BCE`, `66 million years ago`, or `13.8 billion years ago`. The same box finds larger events (World War II, Pacific War…), people, topics and periods to filter by. Filters combine, and choosing a larger event or a period also zooms to it.
+- **Overview**: the strip under the timeline shows how many events fall in a wider stretch of time around the view, with the current view highlighted. Click it or drag the highlighted window to move.
+- **Details**: click an event to see its date or range, description, people, topics, the larger events it belongs to (and why), and links to its sources. Links in the details panel apply filters.
+- The era buttons switch between the whole universe, Earth's history, human history, and World War II.
 - The current view and filters are kept in the address bar, so a link reopens the same view.
 
 ### Fetching as you zoom
@@ -45,7 +47,7 @@ Each decade is fetched in two passes:
 1. All ten year pages are downloaded in one request, parsed, and shown, usually within about 15 seconds.
 2. The articles those entries link to are resolved to Wikidata items. This adds people, larger events and ranking. Wars and battles linked from the decade with spans covering 20 or more Wikipedias (up to 12 per decade) are then imported from Wikidata, so they appear as spans. At the anonymous request rate this pass took about five minutes per decade in testing. With `WIKITIMELINE_USER_AGENT` set, requests are spaced 0.35 seconds apart instead of 6.5, so it should be much faster.
 
-Everything fetched is stored, so each decade is downloaded once and is instant afterwards for every visitor. A decade that fails, for example because Wikimedia is unreachable, is retried after 10 minutes. A decade whose second pass was interrupted, for example by a restart, is fetched again the next time someone views it.
+Downloading a decade you are looking at always goes ahead of linking work for decades viewed earlier, and linking runs in short steps, so a new decade appears within seconds even while older ones are still being linked. Everything fetched is stored, so each decade is downloaded once and is instant afterwards for every visitor. A decade that fails, for example because Wikimedia is unreachable, is retried after 10 minutes. A decade whose second pass was interrupted, for example by a restart, is fetched again the next time someone views it.
 
 Wider views use only what is already stored: the starter dataset plus every decade fetched so far. Wikidata is not searched live by date, because date-range queries on the Wikidata Query Service took 30 to 60 seconds or timed out when tested.
 

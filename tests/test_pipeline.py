@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wikitimeline import database, derive, importer, wikidata_events, yearpages
+from wikitimeline import database, derive, importer, server, wikidata_events, yearpages
 
 
 def time_value(text, precision):
@@ -139,6 +139,48 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.count("SELECT COUNT(*) FROM event_parents WHERE event_id = 'wikidata:Q31136:span' AND parent_qid = 'Q362'"), 1)
         self.assertEqual(self.count("SELECT COUNT(*) FROM event_people WHERE event_id = 'wikidata:Q8016$c:P580' AND person_qid = 'Q8016' AND role = 'subject'"), 1)
         self.assertEqual(self.count("SELECT COUNT(*) FROM event_people WHERE event_id LIKE 'enwiki:1942:1942-06-10:%' AND role = 'mentioned'"), 1)
+
+    def parent_via(self, event_pattern):
+        return self.connection.execute(
+            "SELECT via FROM event_parents WHERE event_id LIKE ? AND parent_qid = 'Q362'", (event_pattern,),
+        ).fetchone()[0]
+
+    def reasons(self, event_pattern):
+        event_id = self.connection.execute("SELECT id FROM events WHERE id LIKE ?", (event_pattern,)).fetchone()[0]
+        return {parent["qid"]: parent["reason"] for parent in server.event_detail(self.connection, {"id": [event_id]})["parents"]}
+
+    def test_a_linked_battle_outranks_the_page_tag(self):
+        self.load()
+        self.assertEqual(self.parent_via("enwiki:1942:1942-06-04:%"), "part of linked article")
+        self.assertEqual(self.reasons("enwiki:1942:1942-06-04:%")["Q362"], "Links to Battle of Midway, which is part of World War II")
+
+    def test_tag_only_entries_say_so(self):
+        self.load()
+        page = '==Events==\nBelow, events have the "WWII" prefix.\n===June===\n* [[June 11]] &ndash; WWII: [[Daylight saving time]] goes into effect.\n'
+        entries, skipped = yearpages.parse_year_page("1943", page)
+        events = [importer.year_entry_events(entry, 7, {"World War II": "Q362"}) for entry in entries]
+        database.replace_source_events(self.connection, "enwiki:1943", "enwiki_year", "1943", 7, events, skipped=skipped)
+        derive.rebuild_derived(self.connection, log=lambda message: None)
+        self.assertEqual(self.parent_via("enwiki:1943:%"), derive.PAGE_PREFIX)
+        self.assertEqual(self.reasons("enwiki:1943:%")["Q362"], "Only because Wikipedia's 1943 page tags this entry with World War II")
+
+    def test_density_counts_events_per_bin_and_respects_filters(self):
+        self.load()
+        start, end = 1940 * 365 - 719162, 1944 * 365 - 719162
+        everything = server.event_density(self.connection, {"start": [str(start)], "end": [str(end)], "bins": ["4"]})
+        in_war = server.event_density(self.connection, {"start": [str(start)], "end": [str(end)], "bins": ["4"], "parent": ["Q362"]})
+        self.assertEqual(len(everything["counts"]), 4)
+        self.assertGreater(sum(everything["counts"]), 0)
+        self.assertLessEqual(sum(in_war["counts"]), sum(everything["counts"]))
+
+    def test_counts_split_events_by_the_given_edges(self):
+        self.load()
+        june, july = 1942 * 365 - 719162 + 152, 1942 * 365 - 719162 + 182
+        result = server.event_counts(self.connection, {"edges": [f"{june - 400},{june},{july + 400}"]})
+        self.assertEqual(len(result["counts"]), 2)
+        self.assertGreater(result["counts"][1], 0)
+        with self.assertRaises(server.BadRequest):
+            server.event_counts(self.connection, {"edges": ["5,1"]})
 
     def test_removed_source_entries_are_deleted(self):
         self.load()

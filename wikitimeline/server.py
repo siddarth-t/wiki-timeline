@@ -1,5 +1,6 @@
 import gzip
 import json
+import math
 import mimetypes
 import sqlite3
 import urllib.parse
@@ -7,7 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import database, live, sync, timescale
+from . import database, derive, live, sync, timescale
 from .classify import PERIOD_TOPICS, TOPIC_ORDER
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
@@ -82,10 +83,12 @@ def build_filters(connection, params):
             "OR EXISTS (SELECT 1 FROM event_parents fe WHERE fe.event_id = e.id AND fe.parent_qid = :parent))"
         )
         bonus_terms.append(
-            "CASE WHEN e.subject_qid = :parent THEN 40 ELSE COALESCE((SELECT MAX(CASE fe.depth WHEN 1 THEN 12 WHEN 2 THEN 8 ELSE 4 END) "
+            "CASE WHEN e.subject_qid = :parent THEN 40 ELSE COALESCE((SELECT MAX(CASE WHEN fe.via = :page_prefix THEN -8 "
+            "WHEN fe.depth = 1 THEN 12 WHEN fe.depth = 2 THEN 8 ELSE 4 END) "
             "FROM event_parents fe WHERE fe.event_id = e.id AND fe.parent_qid = :parent), 0) END"
         )
         arguments["parent"] = parent
+        arguments["page_prefix"] = derive.PAGE_PREFIX
     period = text_param(params, "period")
     if period:
         row = connection.execute("SELECT start_day, end_day FROM events WHERE id = ?", (period,)).fetchone()
@@ -125,6 +128,13 @@ SUMMARY_COLUMNS = (
 )
 
 
+BUCKET_ORIGIN_DAY = -(2 ** 44)
+
+
+def bucket_days(approximate_days):
+    return 2 ** max(0, min(44, round(math.log2(max(1.0, approximate_days)))))
+
+
 def events_in_view(connection, params):
     view_start = int(number_param(params, "start"))
     view_end = int(number_param(params, "end"))
@@ -138,15 +148,15 @@ def events_in_view(connection, params):
     arguments.update({
         "view_start": view_start,
         "view_end": view_end,
-        "view_length": view_length,
-        "buckets": buckets,
+        "bucket_days": bucket_days(view_length / buckets),
+        "bucket_origin": BUCKET_ORIGIN_DAY,
         "per_bucket": per_bucket,
         "minimum_span": minimum_span,
     })
     point_sql = f"""
         WITH candidates AS (
             SELECT {SUMMARY_COLUMNS}, e.base_score + {bonus} AS rank_score,
-                   CAST((e.start_day - :view_start) * :buckets / :view_length AS INTEGER) AS bucket
+                   (e.start_day - :bucket_origin) / :bucket_days AS bucket
             FROM events e
             WHERE e.duplicate_of IS NULL
               AND e.start_day BETWEEN :view_start AND :view_end
@@ -181,6 +191,50 @@ def events_in_view(connection, params):
     return {"points": points, "spans": spans, "inView": in_view}
 
 
+MAX_DENSITY_BINS = 400
+
+
+def event_density(connection, params):
+    range_start = int(number_param(params, "start"))
+    range_end = int(number_param(params, "end"))
+    if range_end <= range_start:
+        raise BadRequest("end must be after start")
+    bins = int(min(MAX_DENSITY_BINS, max(1, number_param(params, "bins", 120))))
+    where, _, arguments = build_filters(connection, params)
+    arguments.update({"range_start": range_start, "range_end": range_end, "bins": bins, "range_length": float(range_end - range_start)})
+    counts = [0] * bins
+    for row in connection.execute(
+        f"""SELECT CAST((e.start_day - :range_start) * :bins / :range_length AS INTEGER) AS bin, COUNT(*) AS count
+            FROM events e
+            WHERE e.duplicate_of IS NULL AND e.start_day >= :range_start AND e.start_day < :range_end {where}
+            GROUP BY bin""",
+        arguments,
+    ):
+        counts[min(bins - 1, max(0, row["bin"]))] += row["count"]
+    return {"start": range_start, "end": range_end, "counts": counts}
+
+
+MAX_COUNT_EDGES = 64
+
+
+def event_counts(connection, params):
+    text = text_param(params, "edges") or ""
+    try:
+        edges = [int(float(value)) for value in text.split(",") if value]
+    except ValueError:
+        raise BadRequest("edges must be numbers")
+    if not 2 <= len(edges) <= MAX_COUNT_EDGES or edges != sorted(edges):
+        raise BadRequest(f"edges must be 2 to {MAX_COUNT_EDGES} ascending day numbers")
+    where, _, arguments = build_filters(connection, params)
+    counts = []
+    for first, last in zip(edges, edges[1:]):
+        counts.append(connection.execute(
+            f"SELECT COUNT(*) FROM events e WHERE e.duplicate_of IS NULL AND e.start_day >= :first AND e.start_day < :last {where}",
+            dict(arguments, first=first, last=last),
+        ).fetchone()[0])
+    return {"edges": edges, "counts": counts}
+
+
 def entity_link(entities_row):
     if entities_row is None:
         return None
@@ -191,6 +245,46 @@ def entity_link(entities_row):
         "wikipedia": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_")) if title else None,
         "wikidata": f"https://www.wikidata.org/wiki/{entities_row['qid']}",
     }
+
+
+def entity_parents(connection, qid):
+    row = connection.execute("SELECT parents FROM entities WHERE qid = ?", (qid,)).fetchone()
+    return json.loads(row["parents"]) if row else []
+
+
+def leads_to(connection, qid, target):
+    frontier, seen = [qid], {qid}
+    for _ in range(derive.MAX_PARENT_DEPTH):
+        frontier = [parent for item in frontier for parent in entity_parents(connection, item) if parent not in seen]
+        if target in frontier:
+            return True
+        seen.update(frontier)
+    return False
+
+
+def first_leading_to(connection, candidates, target):
+    return next((qid for qid in candidates if qid != target and leads_to(connection, qid, target)), None)
+
+
+def parent_reason(connection, row, parent, label_of, linked_qids, hint_qids):
+    target, depth, via = parent["parent_qid"], parent["depth"], parent["via"]
+    label = label_of(target)
+    page = row["source_key"].split(":", 1)[1]
+    if via == derive.PAGE_PREFIX:
+        hint = next(iter(hint_qids), target)
+        if hint == target:
+            return f"Only because Wikipedia's {page} page tags this entry with {label}"
+        return f"Only because Wikipedia's {page} page tags this entry with {label_of(hint)}, which is part of {label}"
+    if via == "linked article":
+        return f"Links to the {label} article and falls within its dates"
+    if via == "part of linked article":
+        through = first_leading_to(connection, linked_qids, target)
+        return f"Links to {label_of(through)}, which is part of {label}" if through else f"Links to an article that is part of {label}"
+    if depth > 1:
+        through = first_leading_to(connection, entity_parents(connection, row["subject_qid"]), target)
+        if through:
+            return f"Wikidata lists it as part of {label_of(through)}, which is part of {label}"
+    return f"Wikidata lists it as part of {label}"
 
 
 def event_detail(connection, params):
@@ -213,12 +307,25 @@ def event_detail(connection, params):
         if link:
             link["role"] = person["role"]
             people.append(link)
+    def label_of(qid):
+        found = entity(qid)
+        return found["label"] if found and found["label"] else qid
+
+    links_by_role = {}
+    for linked in connection.execute("SELECT qid, role FROM event_links WHERE event_id = ? ORDER BY position", (event_id,)):
+        links_by_role.setdefault(linked["role"], []).append(linked["qid"])
     parents = []
-    for parent in connection.execute("SELECT parent_qid, depth, via FROM event_parents WHERE event_id = ? ORDER BY depth", (event_id,)):
+    for parent in connection.execute(
+        "SELECT parent_qid, depth, via FROM event_parents WHERE event_id = ? ORDER BY via = ?, depth",
+        (event_id, derive.PAGE_PREFIX),
+    ):
         link = entity_link(entity(parent["parent_qid"]))
         if link:
             link["depth"] = parent["depth"]
-            link["via"] = parent["via"]
+            link["weak"] = parent["via"] == derive.PAGE_PREFIX
+            link["reason"] = parent_reason(
+                connection, row, parent, label_of, links_by_role.get("mentioned", []), links_by_role.get("parent_hint", []),
+            )
             parents.append(link)
     related = []
     for linked in connection.execute(
@@ -439,6 +546,8 @@ class TimelineRequestHandler(BaseHTTPRequestHandler):
             "/api/meta": lambda connection: dict(meta(connection), live=self.live_fetcher is not None),
             "/api/events": lambda connection: self.events_with_fetching(connection, params),
             "/api/event": lambda connection: event_detail(connection, params),
+            "/api/density": lambda connection: event_density(connection, params),
+            "/api/counts": lambda connection: event_counts(connection, params),
             "/api/facets": lambda connection: facets(connection, params),
             "/api/label": lambda connection: label_lookup(connection, params),
         }

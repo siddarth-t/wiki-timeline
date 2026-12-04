@@ -13,6 +13,13 @@ def popularity(sitelinks):
     return 10.0 * math.log2(1 + max(0, sitelinks or 0))
 
 
+PAGE_PREFIX = "page prefix"
+
+
+def parent_strength(depth, via):
+    return (via == PAGE_PREFIX, depth)
+
+
 def ancestor_chain(entities, start_qids, first_depth):
     found = {}
     frontier = [(qid, first_depth) for qid in start_qids]
@@ -87,7 +94,7 @@ def rebuild_derived(connection, log=print):
         event_day = event["start_day"]
 
         def add_parent(qid, depth, via):
-            if qid not in parents or parents[qid][0] > depth:
+            if qid not in parents or parent_strength(depth, via) < parent_strength(*parents[qid]):
                 parents[qid] = (depth, via)
 
         def add_dated_ancestors(start_qids, first_depth, via):
@@ -98,8 +105,8 @@ def rebuild_derived(connection, log=print):
         if is_year_entry:
             for qid, role in links:
                 if role == "parent_hint":
-                    add_parent(qid, 1, "page prefix")
-                    add_dated_ancestors(entities.get(qid, {}).get("parents", []), 2, "page prefix")
+                    add_parent(qid, 1, PAGE_PREFIX)
+                    add_dated_ancestors(entities.get(qid, {}).get("parents", []), 2, PAGE_PREFIX)
                     continue
                 entity = entities.get(qid)
                 if not entity or entity["is_human"]:

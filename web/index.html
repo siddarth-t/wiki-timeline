@@ -8,63 +8,86 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="top-bar">
-  <div class="brand">
-    <img src="icon.svg" alt="" width="28" height="28">
-    <div>
-      <h1>WikiTimeline</h1>
-      <p id="dataset-summary" class="dataset-summary">Loading the timeline…</p>
-    </div>
+<header class="masthead">
+  <a class="wordmark" href="#" id="home-link">
+    <img src="icon.svg" alt="" width="22" height="22">
+    <span>Wiki<em>Timeline</em></span>
+  </a>
+  <div class="omnibox">
+    <svg class="omnibox-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg>
+    <label for="search-input" class="visually-hidden">Go to a date, or filter by an event, person or topic</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Go to 1942 or 44 BCE, or find World War II, Churchill…" aria-controls="search-results" aria-expanded="false">
+    <kbd class="omnibox-key" aria-hidden="true">/</kbd>
+    <div id="search-results" class="search-results" role="listbox" hidden></div>
   </div>
-  <form id="jump-form" class="jump-form" autocomplete="off">
-    <label for="jump-input" class="visually-hidden">Jump to a year or date</label>
-    <input id="jump-input" type="text" placeholder="Jump to 1942, 4 June 1942, 44 BCE, 66 million years ago">
-    <button type="submit">Go</button>
-  </form>
-  <div class="filter-search">
-    <label for="filter-input" class="visually-hidden">Filter by topic, person, period or larger event</label>
-    <input id="filter-input" type="search" placeholder="Filter: World War II, Churchill, Space…" aria-controls="filter-results" aria-expanded="false">
-    <div id="filter-results" class="filter-results" role="listbox" hidden></div>
-  </div>
+  <nav class="eras" aria-label="Eras">
+    <button type="button" data-view="all">Universe</button>
+    <button type="button" data-view="earth">Earth</button>
+    <button type="button" data-view="human">Humankind</button>
+    <button type="button" data-view="ww2">WWII</button>
+  </nav>
 </header>
 
-<nav class="view-bar" aria-label="Views and filters">
-  <div class="quick-views">
-    <button type="button" data-view="all">Big Bang to now</button>
-    <button type="button" data-view="earth">Earth's history</button>
-    <button type="button" data-view="human">Human history</button>
-    <button type="button" data-view="ww2">1939–1945</button>
+<section class="navigator" aria-label="Navigation">
+  <nav id="breadcrumbs" class="breadcrumbs" aria-label="Where you are"></nav>
+  <div class="nav-row">
+    <button type="button" id="nav-prev" class="step-button" aria-label="Previous">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4l-6 6 6 6"/></svg>
+    </button>
+    <h1 id="view-range" class="view-range"></h1>
+    <button type="button" id="nav-next" class="step-button" aria-label="Next">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4l6 6-6 6"/></svg>
+    </button>
+    <div class="nav-tools">
+      <button type="button" id="zoom-out" class="tool-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg><span id="zoom-out-label">Zoom out</span></button>
+      <button type="button" id="zoom-in" class="tool-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg><span id="zoom-in-label">Zoom in</span></button>
+      <button type="button" id="list-toggle" class="tool-button" aria-pressed="true" aria-controls="event-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/></svg><span>List</span></button>
+    </div>
   </div>
-  <div id="active-filters" class="active-filters"></div>
-  <div class="view-status">
-    <span id="view-range"></span>
+  <div id="children" class="children" aria-label="Go into a smaller period"></div>
+  <p class="view-meta">
     <span id="in-view-count"></span>
-    <span id="loading-indicator" class="loading-indicator" hidden>Loading…</span>
-  </div>
-</nav>
+    <span id="active-filters" class="active-filters"></span>
+  </p>
+</section>
 
-<main class="timeline-shell">
-  <div id="stage" class="stage" tabindex="0" aria-label="Timeline. Drag to pan, scroll or pinch to zoom.">
-    <div id="span-layer" class="span-layer"></div>
-    <div id="point-layer" class="point-layer"></div>
-    <div id="axis" class="axis"></div>
-    <div id="empty-message" class="empty-message" hidden></div>
-  </div>
+<main class="workspace">
+  <aside id="event-list" class="event-list" aria-label="Events in view">
+    <div id="event-list-items" class="event-list-items"></div>
+  </aside>
+  <section class="chart" aria-label="Timeline">
+    <div id="progress" class="progress" hidden></div>
+    <div id="stage" class="stage" tabindex="0" aria-label="Timeline. Drag to pan, scroll or pinch to zoom.">
+      <div id="span-layer" class="span-layer"></div>
+      <div id="point-layer" class="point-layer"></div>
+      <div id="axis" class="axis"></div>
+      <div id="empty-message" class="empty-message" hidden></div>
+    </div>
+    <div id="overview" class="overview" role="slider" tabindex="0" aria-label="Overview of a wider period. Click or drag to move the view.">
+      <svg id="overview-chart" class="overview-chart" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div id="overview-window" class="overview-window"></div>
+      <span id="overview-start" class="overview-label is-start"></span>
+      <span id="overview-end" class="overview-label is-end"></span>
+    </div>
+  </section>
   <aside id="detail-panel" class="detail-panel" hidden aria-live="polite">
-    <button type="button" id="detail-close" class="detail-close" aria-label="Close details">×</button>
-    <div id="detail-content"></div>
+    <button type="button" id="detail-close" class="detail-close" aria-label="Close">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+    </button>
+    <article id="detail-content" class="detail-content"></article>
   </aside>
 </main>
 
-<footer class="bottom-bar">
+<footer class="colophon">
+  <p id="dataset-summary">Loading…</p>
   <p>
-    Event dates and relationships come from <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a>
-    (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>).
-    Event text comes from the Events sections of English <a href="https://en.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a>
-    year pages (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>);
-    every event links to its source page and revision. WikiTimeline is an independent project and is not affiliated with the Wikimedia Foundation.
+    Dates and links from <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a>
+    (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>) ·
+    text from English <a href="https://en.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a> year pages
+    (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), each linked to its source ·
+    not affiliated with the Wikimedia Foundation
   </p>
-  <p id="sync-status" class="sync-status"></p>
+  <p id="sync-status"></p>
 </footer>
 <script src="calendar.js"></script>
 <script src="app.js"></script>
