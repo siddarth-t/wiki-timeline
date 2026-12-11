@@ -1,6 +1,8 @@
 import math
 import re
 
+from . import milestones
+
 DAYS_PER_YEAR = 365.2425
 RECENT_YEAR = -100000
 CLUSTER_YEARS = 5_000_000
@@ -22,7 +24,7 @@ def taxon_scope(kind, description, year, source):
 
 
 def visible_at_scale(kind, description, year, source, view_years, explicit_subject=False):
-    scope = taxon_scope(kind, description, year, source)
+    scope = milestones.catalog().get(source, {}).get("scope_years") or taxon_scope(kind, description, year, source)
     return explicit_subject or scope is None or view_years <= scope * 8
 
 
@@ -49,6 +51,7 @@ def score(base, kind, title, description, year, source, view_years, focused=Fals
             scope = min(scope, taxon_scope(kind, description, year, source) or scope)
     else:
         scope = 10000
+    scope = milestones.catalog().get(source, {}).get("scope_years") or scope
     if focused:
         return base
     base -= 16 * max(0, math.log10(max(1, duration_years) / (max(1, view_years) * 4)))

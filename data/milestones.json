@@ -35,6 +35,50 @@
     "zimbabwe": [
       "UNESCO World Heritage Centre",
       "https://whc.unesco.org/en/list/364"
+    ],
+    "gobekli": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/list/1572/"
+    ],
+    "catalhoyuk": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/list/1405/"
+    ],
+    "kuk": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/decisions/1487"
+    ],
+    "budj-bim": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/list/1577/"
+    ],
+    "liangzhu": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/list/1592"
+    ],
+    "lapita": [
+      "The Metropolitan Museum of Art",
+      "https://www.metmuseum.org/it/essays/lapita-pottery-ca-1500-500-b-c"
+    ],
+    "africa": [
+      "The Metropolitan Museum of Art",
+      "https://www.metmuseum.org/de/exhibitions/arts-of-africa/inside-the-exhibition"
+    ],
+    "egypt": [
+      "The Metropolitan Museum of Art",
+      "https://www.metmuseum.org/de/toah/ht/02/afe"
+    ],
+    "olmec": [
+      "The Metropolitan Museum of Art",
+      "https://artistproject.metmuseum.org/toah/ht/03/ca.html"
+    ],
+    "diamond-sutra": [
+      "British Library — International Dunhuang Programme",
+      "https://idp.bl.uk/blog/the-diamond-sutra/"
+    ],
+    "stonehenge": [
+      "English Heritage",
+      "https://www.english-heritage.org.uk/visit/places/stonehenge/history-and-stories/timeline/"
     ]
   },
   "milestones": [
@@ -45,7 +89,8 @@
       "description": "Starlight ends the cosmic dark ages; the timing remains uncertain.",
       "topic": "Space & astronomy",
       "years_ago": 13600000000,
-      "date": "c. 13.6 billion years ago"
+      "date": "c. 13.6 billion years ago",
+      "scope_years": 16000000000
     },
     {
       "id": "chloroplasts",
@@ -54,7 +99,8 @@
       "description": "Engulfed photosynthetic bacteria become partners inside other cells.",
       "topic": "Earth & life",
       "years_ago": 2000000000,
-      "date": "c. 2 billion years ago"
+      "date": "c. 2 billion years ago",
+      "scope_years": 16000000000
     },
     {
       "id": "land-plants",
@@ -63,7 +109,8 @@
       "description": "Plants begin establishing terrestrial ecosystems.",
       "topic": "Earth & life",
       "years_ago": 500000000,
-      "date": "c. 500 million years ago"
+      "date": "c. 500 million years ago",
+      "scope_years": 2000000000
     },
     {
       "id": "land-arthropods",
@@ -72,7 +119,8 @@
       "description": "Silurian fossils document early land-dwelling myriapods and arachnids.",
       "topic": "Earth & life",
       "years_ago": 430000000,
-      "date": "c. 430 million years ago"
+      "date": "c. 430 million years ago",
+      "scope_years": 500000000
     },
     {
       "id": "vascular-plants",
@@ -81,7 +129,8 @@
       "description": "Internal transport carries water and nutrients through plants.",
       "topic": "Earth & life",
       "years_ago": 420000000,
-      "date": "c. 420 million years ago"
+      "date": "c. 420 million years ago",
+      "scope_years": 500000000
     },
     {
       "id": "early-forests",
@@ -90,7 +139,8 @@
       "description": "Roots, leaves and trees transform land environments.",
       "topic": "Earth & life",
       "years_ago": 390000000,
-      "date": "c. 390 million years ago"
+      "date": "c. 390 million years ago",
+      "scope_years": 500000000
     },
     {
       "id": "land-vertebrates",
@@ -99,7 +149,8 @@
       "description": "Lobe-finned fish show adaptations for shallow shores.",
       "topic": "Earth & life",
       "years_ago": 370000000,
-      "date": "c. 370 million years ago"
+      "date": "c. 370 million years ago",
+      "scope_years": 1000000000
     },
     {
       "id": "reptile-eggs",
@@ -108,7 +159,8 @@
       "description": "Eggs adapted to land reduce dependence on aquatic reproduction.",
       "topic": "Earth & life",
       "years_ago": 315000000,
-      "date": "c. 315 million years ago"
+      "date": "c. 315 million years ago",
+      "scope_years": 500000000
     },
     {
       "id": "early-mammals",
@@ -117,7 +169,8 @@
       "description": "Small mammal-like animals emerge during the Triassic.",
       "topic": "Earth & life",
       "years_ago": 235000000,
-      "date": "c. 235 million years ago"
+      "date": "c. 235 million years ago",
+      "scope_years": 500000000
     },
     {
       "id": "flowering-plants",
@@ -126,7 +179,8 @@
       "description": "Flowers and insect pollination proliferate during the Cretaceous.",
       "topic": "Earth & life",
       "years_ago": 100000000,
-      "date": "c. 100 million years ago"
+      "date": "c. 100 million years ago",
+      "scope_years": 500000000
     },
     {
       "id": "ordovician-extinction",
@@ -139,7 +193,8 @@
       "aliases": [
         "Ordovician-Silurian mass extinction",
         "Ordovician-Silurian extinction events"
-      ]
+      ],
+      "scope_years": 16000000000
     },
     {
       "id": "devonian-extinction",
@@ -151,7 +206,8 @@
       "date": "c. 372 million years ago",
       "aliases": [
         "Late Devonian extinction"
-      ]
+      ],
+      "scope_years": 16000000000
     },
     {
       "id": "triassic-extinction",
@@ -164,7 +220,8 @@
       "aliases": [
         "Triassic-Jurassic mass extinction",
         "Triassic-Jurassic extinction event"
-      ]
+      ],
+      "scope_years": 16000000000
     },
     {
       "id": "hominin-split",
@@ -173,7 +230,8 @@
       "description": "The ancestral lineages separate over an uncertain interval.",
       "topic": "Earth & life",
       "years_ago": 7500000,
-      "date": "c. 7.5 million years ago"
+      "date": "c. 7.5 million years ago",
+      "scope_years": 50000000
     },
     {
       "id": "early-bipedalism",
@@ -182,7 +240,8 @@
       "description": "Some early hominins show adaptations for walking on two legs.",
       "topic": "Earth & life",
       "years_ago": 6500000,
-      "date": "c. 6.5 million years ago"
+      "date": "c. 6.5 million years ago",
+      "scope_years": 20000000
     },
     {
       "id": "early-stone-tools",
@@ -191,7 +250,8 @@
       "description": "Stone-tool evidence predates the emergence of our genus.",
       "topic": "Science & technology",
       "years_ago": 3300000,
-      "date": "c. 3.3 million years ago"
+      "date": "c. 3.3 million years ago",
+      "scope_years": 20000000
     },
     {
       "id": "early-homo",
@@ -200,7 +260,8 @@
       "description": "Fossils document the early presence of our genus.",
       "topic": "Earth & life",
       "years_ago": 2800000,
-      "date": "c. 2.8 million years ago"
+      "date": "c. 2.8 million years ago",
+      "scope_years": 20000000
     },
     {
       "id": "early-migration",
@@ -209,7 +270,8 @@
       "description": "Hominins expand beyond Africa.",
       "topic": "Earth & life",
       "years_ago": 1800000,
-      "date": "c. 1.8 million years ago"
+      "date": "c. 1.8 million years ago",
+      "scope_years": 10000000
     },
     {
       "id": "acheulean-tools",
@@ -218,7 +280,8 @@
       "description": "Shaped stone handaxes mark a lasting technological tradition.",
       "topic": "Science & technology",
       "years_ago": 1700000,
-      "date": "c. 1.7 million years ago"
+      "date": "c. 1.7 million years ago",
+      "scope_years": 5000000
     },
     {
       "id": "controlled-fire",
@@ -227,7 +290,8 @@
       "description": "Archaeological evidence documents controlled fire use.",
       "topic": "Science & technology",
       "years_ago": 800000,
-      "date": "c. 800,000 years ago"
+      "date": "c. 800,000 years ago",
+      "scope_years": 2000000
     },
     {
       "id": "modern-humans",
@@ -236,7 +300,8 @@
       "description": "Fossils document early members of our species.",
       "topic": "Earth & life",
       "years_ago": 300000,
-      "date": "c. 300,000 years ago"
+      "date": "c. 300,000 years ago",
+      "scope_years": 5000000
     },
     {
       "id": "coastal-foraging",
@@ -245,7 +310,8 @@
       "description": "People exploit coastal resources in southern Africa.",
       "topic": "Earth & life",
       "years_ago": 164000,
-      "date": "c. 164,000 years ago"
+      "date": "c. 164,000 years ago",
+      "scope_years": 100000
     },
     {
       "id": "heated-stone",
@@ -254,7 +320,8 @@
       "description": "Heat treatment changes stone for toolmaking.",
       "topic": "Science & technology",
       "years_ago": 162000,
-      "date": "c. 162,000 years ago"
+      "date": "c. 162,000 years ago",
+      "scope_years": 100000
     },
     {
       "id": "shell-beads",
@@ -263,7 +330,8 @@
       "description": "Beads provide evidence of personal ornamentation.",
       "topic": "Culture & arts",
       "years_ago": 110000,
-      "date": "c. 110,000 years ago"
+      "date": "c. 110,000 years ago",
+      "scope_years": 100000
     },
     {
       "id": "farming-communities",
@@ -272,7 +340,8 @@
       "description": "Farming communities develop; adoption varies between regions.",
       "topic": "Economy",
       "years_ago": 12000,
-      "date": "c. 12,000 years ago"
+      "date": "c. 12,000 years ago",
+      "scope_years": 1000000
     },
     {
       "id": "early-writing",
@@ -281,7 +350,8 @@
       "description": "Early written records support administration and accounting.",
       "topic": "Science & technology",
       "year": -3400,
-      "date": "c. 3,400 BCE"
+      "date": "c. 3,400 BCE",
+      "scope_years": 100000
     },
     {
       "id": "sargon-empire",
@@ -290,7 +360,8 @@
       "description": "Akkadian rule joins formerly independent city-states into an empire.",
       "topic": "Politics & government",
       "year": -2340,
-      "date": "c. 2,340 BCE"
+      "date": "c. 2,340 BCE",
+      "scope_years": 10000
     },
     {
       "id": "indus-cities",
@@ -299,7 +370,8 @@
       "description": "Harappa and Mohenjo Daro grow within an interconnected urban culture.",
       "topic": "Culture & arts",
       "year": -2600,
-      "date": "c. 2,600 BCE"
+      "date": "c. 2,600 BCE",
+      "scope_years": 20000
     },
     {
       "id": "caral-city",
@@ -308,7 +380,8 @@
       "description": "Monumental settlement develops on the coast of present-day Peru.",
       "topic": "Culture & arts",
       "year": -3000,
-      "date": "c. 3,000 BCE"
+      "date": "c. 3,000 BCE",
+      "scope_years": 20000
     },
     {
       "id": "china-metalworking",
@@ -317,7 +390,8 @@
       "description": "Metal tools, bells and ornaments become more widespread.",
       "topic": "Science & technology",
       "year": -2000,
-      "date": "c. 2,000 BCE"
+      "date": "c. 2,000 BCE",
+      "scope_years": 10000
     },
     {
       "id": "shang-bronzes",
@@ -326,7 +400,8 @@
       "description": "Multiple ceramic molds produce elaborate bronze vessels.",
       "topic": "Culture & arts",
       "year": -1600,
-      "date": "c. 1,600 BCE"
+      "date": "c. 1,600 BCE",
+      "scope_years": 10000
     },
     {
       "id": "great-zimbabwe",
@@ -335,7 +410,168 @@
       "description": "Shona communities establish the settlement that becomes an important trading center.",
       "topic": "Culture & arts",
       "year": 1050,
-      "date": "11th century CE"
+      "date": "11th century CE",
+      "scope_years": 3000
+    },
+    {
+      "id": "gobekli-enclosures",
+      "title": "Monumental enclosures rise at Göbekli Tepe",
+      "source": "gobekli",
+      "description": "Hunter-gatherers build monumental stone enclosures in southeastern Anatolia during roughly 9600–8200 BCE.",
+      "topic": "Culture & arts",
+      "year": -9600,
+      "date": "From c. 9,600 BCE",
+      "scope_years": 20000
+    },
+    {
+      "id": "catalhoyuk-settlement",
+      "title": "Çatalhöyük develops as a Neolithic settlement",
+      "source": "catalhoyuk",
+      "description": "Successive occupation layers preserve houses, wall paintings and reliefs from central Anatolian communities.",
+      "topic": "Culture & arts",
+      "year": -7400,
+      "date": "From c. 7,400 BCE",
+      "scope_years": 10000
+    },
+    {
+      "id": "kuk-farming",
+      "title": "Wetland farming develops at Kuk",
+      "source": "kuk",
+      "description": "New Guinea communities cultivate plants on wetland margins; agricultural mounds date to about 7,000–6,400 years ago.",
+      "topic": "Economy",
+      "years_ago": 7000,
+      "date": "c. 7,000 years ago",
+      "scope_years": 20000
+    },
+    {
+      "id": "budj-bim-aquaculture",
+      "title": "Gunditjmara develop aquaculture at Budj Bim",
+      "source": "budj-bim",
+      "description": "Channels, weirs and dams manage water and kooyang eel harvesting in a continuing Gunditjmara cultural landscape.",
+      "topic": "Economy",
+      "years_ago": 6600,
+      "date": "By c. 6,600 years ago",
+      "scope_years": 20000
+    },
+    {
+      "id": "badarian-pottery",
+      "title": "Badarian communities produce fine pottery",
+      "source": "egypt",
+      "description": "Carefully made clay bowls and glazed stone beads accompany burials in the Nile Valley during roughly 4500–3800 BCE.",
+      "topic": "Culture & arts",
+      "year": -4500,
+      "date": "From c. 4,500 BCE",
+      "scope_years": 5000
+    },
+    {
+      "id": "liangzhu-city",
+      "title": "Liangzhu develops a rice-farming urban society",
+      "source": "liangzhu",
+      "description": "A regional society in the lower Yangtze leaves urban remains, water-management works and jade artifacts from 3300–2300 BCE.",
+      "topic": "Culture & arts",
+      "year": -3300,
+      "date": "From c. 3,300 BCE",
+      "scope_years": 20000
+    },
+    {
+      "id": "egyptian-hieroglyphs",
+      "title": "Early hieroglyphic writing appears in Egypt",
+      "source": "egypt",
+      "description": "Ceremonial palettes and small labels preserve early stages of hieroglyphic writing during roughly 3300–3100 BCE.",
+      "topic": "Science & technology",
+      "year": -3300,
+      "date": "c. 3,300–3,100 BCE",
+      "scope_years": 50000
+    },
+    {
+      "id": "stonehenge-earthwork",
+      "title": "Stonehenge’s first earthwork enclosure is built",
+      "source": "stonehenge",
+      "description": "A circular ditch and banks define the early enclosure, before the later stone settings.",
+      "topic": "Culture & arts",
+      "year": -3000,
+      "date": "c. 3,000 BCE",
+      "scope_years": 10000
+    },
+    {
+      "id": "egypt-reunification",
+      "title": "Mentuhotep II reunites Egypt",
+      "source": "egypt",
+      "description": "The Theban king reunites Upper and Lower Egypt, opening the Middle Kingdom.",
+      "topic": "Politics & government",
+      "year": -2030,
+      "date": "c. 2,030 BCE",
+      "scope_years": 10000
+    },
+    {
+      "id": "lapita-voyages",
+      "title": "Lapita voyagers expand eastward",
+      "source": "lapita",
+      "description": "Communities carrying distinctive decorated pottery expand from Melanesia into the western Pacific.",
+      "topic": "Culture & arts",
+      "year": -1500,
+      "date": "From c. 1,500 BCE",
+      "scope_years": 20000
+    },
+    {
+      "id": "san-lorenzo-sculpture",
+      "title": "Monumental sculpture flourishes at San Lorenzo",
+      "source": "olmec",
+      "description": "Olmec artists create large basalt monuments as San Lorenzo develops rapidly on Mexico’s Gulf Coast.",
+      "topic": "Culture & arts",
+      "year": -1200,
+      "date": "From c. 1,200 BCE",
+      "scope_years": 10000
+    },
+    {
+      "id": "lapita-tonga-samoa",
+      "title": "Lapita settlements reach Tonga and Samoa",
+      "source": "lapita",
+      "description": "Eastward voyaging establishes communities in Tonga and Samoa by about 1000 BCE.",
+      "topic": "Culture & arts",
+      "year": -1000,
+      "date": "By c. 1,000 BCE",
+      "scope_years": 10000
+    },
+    {
+      "id": "nok-ironworking",
+      "title": "Nok communities develop ironworking and terracotta art",
+      "source": "africa",
+      "description": "Communities in present-day Nigeria practice advanced iron smelting and create complex terracotta figures.",
+      "topic": "Science & technology",
+      "year": -900,
+      "date": "By c. 900 BCE",
+      "scope_years": 20000
+    },
+    {
+      "id": "jenne-jeno-settlement",
+      "title": "Jenne-Jeno emerges on the Niger floodplain",
+      "source": "africa",
+      "description": "Settlement begins at the site that later becomes an important urban center in the Inland Niger Delta.",
+      "topic": "Culture & arts",
+      "year": -250,
+      "date": "3rd century BCE",
+      "scope_years": 10000
+    },
+    {
+      "id": "trans-saharan-caravans",
+      "title": "Camel caravans expand trans-Saharan trade",
+      "source": "africa",
+      "description": "Caravans carrying gold, ivory and enslaved people strengthen trade links across the Sahara.",
+      "topic": "Economy",
+      "year": 750,
+      "date": "8th century CE",
+      "scope_years": 20000
+    },
+    {
+      "id": "diamond-sutra-print",
+      "title": "A dated Diamond Sutra scroll is printed",
+      "source": "diamond-sutra",
+      "description": "A surviving Chinese woodblock-printed scroll carries an inscription dated 868.",
+      "topic": "Science & technology",
+      "year": 868,
+      "date": "868 CE",
+      "scope_years": 10000
     }
   ]
 }

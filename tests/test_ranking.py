@@ -121,6 +121,34 @@ class RankingTests(unittest.TestCase):
         order = ranking.score(70, "beginning", "Example", "order of mammals", -55_000_000, "wikidata:Q2", 60e6)
         self.assertLess(genus, order)
 
+    def test_milestone_scope_is_independent_of_age_and_popularity(self):
+        self.add("Local evidence", -162_000, 95, kind="milestone", topic="Earth & life", source="milestone:coastal-foraging")
+        self.add("Biosphere change", -162_000, 60, kind="milestone", topic="Earth & life", source="milestone:chloroplasts")
+        wide = self.view(-10_000_000, -100_000)
+        self.assertEqual([item["title"] for item in wide["points"]], ["Biosphere change"])
+        self.assertEqual(wide["inView"], 2)
+        topic = self.view(-10_000_000, -100_000, topic="Earth & life")
+        self.assertEqual([item["title"] for item in topic["points"]], ["Biosphere change"])
+        close = self.view(-180_000, -150_000)
+        self.assertEqual({item["title"] for item in close["points"]}, {"Local evidence", "Biosphere change"})
+        padded = self.view(-10_000_000, -100_000,
+                           count_start=timescale.days_from_gregorian(-180_000, 1, 1),
+                           count_end=timescale.days_from_gregorian(-150_000, 1, 1))
+        self.assertEqual(close, padded)
+        self.add("Selected period", -10_000_000, kind="span", end=-100_000)
+        focused = self.view(-10_000_000, -100_000, period="Selected period")
+        self.assertIn("Local evidence", [item["title"] for item in focused["points"]])
+
+    def test_milestone_scores_decline_before_visibility_cutoff(self):
+        args = (75, "milestone", "Example", "", -162_000)
+        local = ranking.score(*args, "milestone:coastal-foraging", 500_000)
+        broad = ranking.score(*args, "milestone:chloroplasts", 500_000)
+        self.assertLess(local, broad)
+        self.assertEqual(ranking.score(*args, "milestone:coastal-foraging", 10_000), broad)
+        self.assertEqual(ranking.score(*args, "milestone:coastal-foraging", 500_000, focused=True), broad)
+        self.assertTrue(ranking.visible_at_scale("milestone", "", -162_000, "milestone:coastal-foraging", 800_000))
+        self.assertFalse(ranking.visible_at_scale("milestone", "", -162_000, "milestone:coastal-foraging", 800_001))
+
     def test_taxon_classification_includes_extinct_taxa(self):
         self.add("Beaver", -24_000_000, kind="beginning")
         database.upsert_entity(self.connection, {"qid": "Q1", "label": "Beaver", "classes": ["Q16521"]})

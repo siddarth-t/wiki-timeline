@@ -118,16 +118,18 @@ class ContentTests(unittest.TestCase):
         with patch.object(server, 'serve'):
             timeline.command_serve(args)
         self.assertLessEqual(cache.payload_bytes(self.connection), 1024 * 1024)
-        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], 32)
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], len(milestones.catalog()))
 
     def test_catalog_is_small_sourced_and_idempotent(self):
         self.store('enwiki:1900')
         self.assertTrue(milestones.load(self.connection, lambda _: None))
         self.assertFalse(milestones.load(self.connection, lambda _: None))
         derive.rebuild_derived(self.connection, lambda _: None)
-        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], 32)
-        self.assertLess(milestones.PATH.stat().st_size, 15000)
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], len(milestones.catalog()))
+        self.assertLess(milestones.PATH.stat().st_size, 25000)
+        self.assertEqual(len(milestones.catalog()), 48)
         for event_id, item in milestones.catalog().items():
+            self.assertGreater(item['scope_years'], 0)
             detail = server.event_detail(self.connection, {'id': [event_id]})
             self.assertEqual(detail['topics'], [item['topic']])
             self.assertEqual(detail['date'], item['date'])
@@ -135,7 +137,7 @@ class ContentTests(unittest.TestCase):
             self.assertEqual(detail['sourceName'], item['source_name'])
             self.assertEqual(detail['license']['name'], '')
         cache.prune(self.connection, 0)
-        self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0], 33)
+        self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0], len(milestones.catalog()) + 1)
 
     def test_milestone_alias_preserves_both_sources_without_hiding_unrelated_events(self):
         milestones.load(self.connection, lambda _: None)
@@ -156,7 +158,7 @@ class ContentTests(unittest.TestCase):
         self.connection.cache_fetch = False
         starter.load_starter(self.connection, snapshot, lambda _: None)
         self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM live_cache').fetchone()[0], 0)
-        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], 32)
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], len(milestones.catalog()))
 
 
 if __name__ == '__main__':
