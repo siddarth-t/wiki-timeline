@@ -2,7 +2,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import database, derive, importer, timescale, wikimedia, yearpages
+from . import cache, database, derive, importer, timescale, wikimedia, yearpages
 
 YEARS_PER_TILE = 10
 EARLIEST_YEAR_PAGE = -800
@@ -107,7 +107,7 @@ STAGES = (download_stage, link_stage, linked_events_stage, finish_stage)
 
 
 class LiveFetcher:
-    def __init__(self, database_path, log=print, client_factory=wikimedia.WikimediaClient, stages=STAGES):
+    def __init__(self, database_path, log=print, client_factory=wikimedia.WikimediaClient, stages=STAGES, cache_bytes=cache.DEFAULT_BYTES):
         self.database_path = database_path
         self.log = log
         self.client_factory = client_factory
@@ -115,7 +115,8 @@ class LiveFetcher:
         self.condition = threading.Condition()
         self.jobs = []
         self.active = None
-        self.finished = set()
+        self.cache_bytes = cache_bytes
+        self.accessed = {}
         self.failed_at = {}
         self.thread = None
 
@@ -125,7 +126,8 @@ class LiveFetcher:
     def request(self, connection, start_day, end_day):
         last_year = current_year()
         with self.condition:
-            tiles = [tile for tile in tiles_for_view(start_day, end_day, last_year) if tile not in self.finished]
+            tiles = tiles_for_view(start_day, end_day, last_year)
+            self.accessed.update({f"enwiki:{title}": time.time() for tile in tiles for title in tile_titles(tile, last_year)})
             busy = self.in_progress()
         pending = []
         new_jobs = []
@@ -136,8 +138,7 @@ class LiveFetcher:
             titles = tile_titles(tile, last_year)
             statuses = title_statuses(connection, titles)
             if len(statuses) == len(titles) and UNLINKED not in statuses.values():
-                with self.condition:
-                    self.finished.add(tile)
+                continue
             else:
                 new_jobs.append({"tile": tile, "stage": 0 if len(statuses) < len(titles) else 1})
         now = time.monotonic()
@@ -172,6 +173,7 @@ class LiveFetcher:
 
     def run(self):
         connection = database.connect(self.database_path)
+        connection.cache_fetch = True
         client = self.client_factory(log=self.log)
         while True:
             job = self.next_job()
@@ -191,8 +193,19 @@ class LiveFetcher:
             with self.condition:
                 if done is None:
                     self.failed_at[job["tile"]] = time.monotonic()
-                elif done:
-                    self.finished.add(job["tile"])
-                else:
+                elif not done:
                     self.jobs.append(job)
+                accessed, self.accessed = self.accessed, {}
+                protected = {f"enwiki:{title}" for queued in self.jobs for title in tile_titles(queued["tile"], current_year())}
+            try:
+                with connection:
+                    connection.executemany(
+                        "UPDATE live_cache SET last_used = ? WHERE table_name = 'sources' AND record_key = ?",
+                        [(at, key) for key, at in accessed.items()],
+                    )
+                if cache.prune(connection, self.cache_bytes, protected):
+                    derive.rebuild_derived(connection, ignore)
+            except Exception as error:
+                self.log(f"Could not trim the live cache: {error}")
+            with self.condition:
                 self.active = None

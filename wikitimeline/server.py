@@ -8,7 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import database, derive, live, sync, timescale
+from . import database, derive, live, milestones, ranking, sync, timescale
 from .classify import PERIOD_TOPICS, TOPIC_ORDER
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
@@ -103,6 +103,9 @@ def build_filters(connection, params):
 
 
 def date_label(row):
+    milestone = milestones.catalog().get(row["id"])
+    if milestone:
+        return milestone["date"]
     start = database.row_to_date(row, "start")
     end = database.row_to_date(row, "end")
     return timescale.format_range(start, end)
@@ -143,8 +146,28 @@ def events_in_view(connection, params):
     buckets = int(min(MAX_BUCKETS, max(1, number_param(params, "buckets", 24))))
     per_bucket = int(min(MAX_PER_BUCKET, max(1, number_param(params, "per", 6))))
     view_length = float(view_end - view_start)
-    minimum_span = max(1, int(view_length * 0.012))
+    visible_start = int(number_param(params, "count_start", view_start))
+    visible_end = int(number_param(params, "count_end", view_end))
+    if visible_end <= visible_start:
+        raise BadRequest("count_end must be after count_start")
+    visible_years = (visible_end - visible_start) / ranking.DAYS_PER_YEAR
+    focused = any(text_param(params, key) for key in ("topic", "person", "parent", "period"))
+    explicit_subject = any(text_param(params, key) for key in ("person", "parent", "period"))
+    cluster_recent = visible_years >= ranking.CLUSTER_YEARS and not focused
+    connection.create_function("visible_at_scale", 4, lambda *values: ranking.visible_at_scale(
+        *values, visible_years, explicit_subject,
+    ), deterministic=True)
+    connection.create_function("calendar_container", 2, ranking.calendar_container, deterministic=True)
+    connection.create_function("view_score", 7, lambda *values: ranking.score(
+        *values[:6], visible_years, focused, duration_years=values[6] / ranking.DAYS_PER_YEAR,
+    ), deterministic=True)
+    rank_score = "view_score(e.base_score, e.kind, e.title, e.description, e.start_year, e.source_key, CASE WHEN e.is_span THEN e.end_day - e.start_day ELSE 0 END)"
+    minimum_span = max(1, int((visible_end - visible_start) * 0.012))
     where, bonus, arguments = build_filters(connection, params)
+    event_where = where + " AND NOT calendar_container(e.title, e.kind)"
+    event_where += " AND visible_at_scale(e.kind, e.description, e.start_year, e.source_key)"
+    if cluster_recent:
+        event_where += f" AND e.start_year < {ranking.RECENT_YEAR}"
     arguments.update({
         "view_start": view_start,
         "view_end": view_end,
@@ -155,26 +178,29 @@ def events_in_view(connection, params):
     })
     point_sql = f"""
         WITH candidates AS (
-            SELECT {SUMMARY_COLUMNS}, e.base_score + {bonus} AS rank_score,
-                   (e.start_day - :bucket_origin) / :bucket_days AS bucket
+            SELECT {SUMMARY_COLUMNS}, {rank_score} + {bonus} AS rank_score,
+                   (e.start_day - :bucket_origin) / :bucket_days AS bucket,
+                   (e.start_day - :bucket_origin) / MAX(1, :bucket_days / 4) AS sub_bucket
             FROM events e
             WHERE e.duplicate_of IS NULL
               AND e.start_day BETWEEN :view_start AND :view_end
               AND (e.is_span = 0 OR e.end_day - e.start_day < :minimum_span)
-              {where}
+              {event_where}
+        ), spread AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY sub_bucket ORDER BY rank_score DESC, id) AS sub_rank FROM candidates
         )
         SELECT * FROM (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY rank_score DESC, id) AS bucket_rank FROM candidates
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY sub_rank, rank_score DESC, id) AS bucket_rank FROM spread
         ) WHERE bucket_rank <= :per_bucket
         ORDER BY rank_score DESC
     """
     span_sql = f"""
-        SELECT {SUMMARY_COLUMNS}, e.base_score + {bonus} AS rank_score
+        SELECT {SUMMARY_COLUMNS}, {rank_score} + {bonus} AS rank_score
         FROM events e
         WHERE e.duplicate_of IS NULL AND e.is_span = 1
           AND e.start_day <= :view_end AND e.end_day >= :view_start
           AND e.end_day - e.start_day >= :minimum_span
-          {where}
+          {event_where}
         ORDER BY rank_score DESC, e.id
         LIMIT {MAX_SPANS}
     """
@@ -188,6 +214,20 @@ def events_in_view(connection, params):
     count_arguments["view_start"] = int(number_param(params, "count_start", view_start))
     count_arguments["view_end"] = int(number_param(params, "count_end", view_end))
     in_view = connection.execute(count_sql, count_arguments).fetchone()[0]
+    if cluster_recent:
+        recent = connection.execute(f"""
+            SELECT COUNT(*) AS count, MIN(e.start_day) AS first, MAX(e.end_day) AS last
+            FROM events e WHERE e.duplicate_of IS NULL AND e.start_year >= :recent_year
+              AND e.start_day BETWEEN :visible_start AND :visible_end
+              AND NOT calendar_container(e.title, e.kind) {where}
+        """, dict(arguments, recent_year=ranking.RECENT_YEAR, visible_start=visible_start, visible_end=visible_end)).fetchone()
+        if recent["count"]:
+            points.append({
+                "id": "cluster:recent", "title": "Recent history", "start": recent["first"], "end": recent["last"],
+                "span": False, "kind": "cluster", "topic": None, "score": 60,
+                "date": f"{recent['count']:,} recorded events · zoom in", "count": recent["count"],
+                "zoomStart": recent["first"], "zoomEnd": recent["last"] + 1,
+            })
     return {"points": points, "spans": spans, "inView": in_view}
 
 
@@ -287,6 +327,15 @@ def parent_reason(connection, row, parent, label_of, linked_qids, hint_qids):
     return f"Wikidata lists it as part of {label}"
 
 
+def source_name(row):
+    milestone = milestones.catalog().get(row["id"])
+    if milestone:
+        return milestone["source_name"]
+    if row["source_key"].startswith("enwiki:"):
+        return f"Wikipedia: {row['source_key'].split(':', 1)[1]}"
+    return f"Wikidata: {row['subject_qid']}"
+
+
 def event_detail(connection, params):
     event_id = text_param(params, "id")
     if not event_id:
@@ -294,6 +343,11 @@ def event_detail(connection, params):
     row = connection.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
     if row is None:
         return None
+    if row["duplicate_of"]:
+        row = connection.execute("SELECT * FROM events WHERE id = ?", (row["duplicate_of"],)).fetchone()
+        if row is None:
+            return None
+        event_id = row["id"]
 
     def entity(qid):
         return connection.execute("SELECT * FROM entities WHERE qid = ?", (qid,)).fetchone()
@@ -329,7 +383,9 @@ def event_detail(connection, params):
             parents.append(link)
     related = []
     for linked in connection.execute(
-        "SELECT qid, role FROM event_links WHERE event_id = ? AND role IN ('mentioned', 'object') ORDER BY position", (event_id,)
+        "SELECT DISTINCT qid, role FROM event_links WHERE (event_id = ? OR event_id IN "
+        "(SELECT id FROM events WHERE duplicate_of = ?)) AND role IN ('mentioned', 'object') ORDER BY position",
+        (event_id, event_id),
     ):
         link = entity_link(entity(linked["qid"]))
         if link and all(person["qid"] != link["qid"] for person in people):
@@ -341,11 +397,15 @@ def event_detail(connection, params):
     for duplicate in connection.execute("SELECT * FROM events WHERE duplicate_of = ?", (event_id,)):
         also_described.append({
             "id": duplicate["id"],
-            "text": duplicate["description"],
+            "text": (duplicate["description"] or duplicate["title"]) if duplicate["source_key"].startswith("enwiki:") else duplicate["title"],
+            "title": duplicate["title"],
             "source": duplicate["source_url"],
             "permanent": duplicate["article_url"],
             "page": duplicate["source_key"].split(":", 1)[1],
-            "license": "CC-BY-SA-4.0",
+            "sourceName": source_name(duplicate),
+            "revision": duplicate["source_revision"],
+            "license": duplicate["description_license"] or "",
+            "licenseUrl": LICENSE_LINKS.get(duplicate["description_license"] or "", ("", ""))[1],
         })
     subject = entity_link(entity(row["subject_qid"])) if row["subject_qid"] else None
     license_name, license_url = LICENSE_LINKS.get(row["description_license"], ("", ""))
@@ -360,7 +420,7 @@ def event_detail(connection, params):
         "kind": row["kind"],
         "description": row["description"],
         "license": {"name": license_name, "url": license_url},
-        "sourceName": f"Wikipedia: {row['source_key'].split(':', 1)[1]}" if is_year_entry else f"Wikidata: {row['subject_qid']}",
+        "sourceName": source_name(row),
         "sourceUrl": row["source_url"],
         "permanentUrl": row["article_url"] if is_year_entry else None,
         "articleUrl": None if is_year_entry else row["article_url"],
@@ -615,11 +675,11 @@ class TimelineRequestHandler(BaseHTTPRequestHandler):
         self.send_body(target.read_bytes(), content_type, "no-cache")
 
 
-def serve(database_path, host, port, quiet=False, live_fetching=True):
+def serve(database_path, host, port, quiet=False, live_fetching=True, cache_bytes=50 * 1024 * 1024):
     TimelineRequestHandler.database_path = str(Path(database_path).resolve()).replace("\\", "/")
     TimelineRequestHandler.quiet = quiet
     TimelineRequestHandler.live_fetcher = (
-        live.LiveFetcher(TimelineRequestHandler.database_path, log=lambda message: print(message, flush=True)) if live_fetching else None
+        live.LiveFetcher(TimelineRequestHandler.database_path, log=lambda message: print(message, flush=True), cache_bytes=cache_bytes) if live_fetching else None
     )
     httpd = ThreadingHTTPServer((host, port), TimelineRequestHandler)
     httpd.daemon_threads = True

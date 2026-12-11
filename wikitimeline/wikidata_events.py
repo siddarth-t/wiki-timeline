@@ -217,8 +217,11 @@ def extract_events(entity, label_for):
 
 
 def entity_metadata(entity):
-    span_start = best_time(entity, "P580") or best_time(entity, "P571")
-    span_end = best_time(entity, "P582") or best_time(entity, "P576")
+    start = best_time(entity, "P580")
+    end = best_time(entity, "P582")
+    span_start = start or best_time(entity, "P571")
+    span_end = end or best_time(entity, "P576")
+    parts_of = item_values(entity, "P361")
     return {
         "qid": entity["id"],
         "label": entity.get("label"),
@@ -226,11 +229,11 @@ def entity_metadata(entity):
         "enwiki_title": entity.get("enwiki_title"),
         "sitelinks": entity.get("sitelink_count", 0),
         "classes": item_values(entity, "P31"),
-        "parents": item_values(entity, "P361") + [qid for qid in item_values(entity, "P607") if qid not in item_values(entity, "P361")],
+        "parents": parts_of + [qid for qid in item_values(entity, "P607") if qid not in parts_of],
         "participates_in": item_values(entity, "P1344"),
         "is_human": is_human(entity),
         "span_start_day": timescale.date_window(span_start)[0] if span_start else None,
         "span_end_day": timescale.date_window(span_end)[1] if span_end else None,
-        "has_span": bool(best_time(entity, "P580") or best_time(entity, "P582")),
+        "has_span": bool(start or end),
         "revision": entity.get("lastrevid"),
     }

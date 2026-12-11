@@ -1,8 +1,9 @@
 import math
-from collections import defaultdict
+from collections import defaultdict, deque
 
-from . import classify, database, timescale
+from . import classify, database, milestones, timescale
 
+DERIVED_VERSION = 4
 YEAR_ENTRY_PENALTY = 8.0
 UNLINKED_ENTRY_SCORE = 12.0
 MAX_PARENT_DEPTH = 5
@@ -22,9 +23,9 @@ def parent_strength(depth, via):
 
 def ancestor_chain(entities, start_qids, first_depth):
     found = {}
-    frontier = [(qid, first_depth) for qid in start_qids]
+    frontier = deque((qid, first_depth) for qid in start_qids)
     while frontier:
-        qid, depth = frontier.pop(0)
+        qid, depth = frontier.popleft()
         if depth > MAX_PARENT_DEPTH or (qid in found and found[qid] <= depth):
             continue
         found[qid] = depth
@@ -54,6 +55,11 @@ def falls_within(entity, start_day):
 
 def is_dated_container(entity, day):
     return bool(entity) and bool(entity.get("has_span")) and falls_within(entity, day)
+
+
+def ensure_derived(connection, log=print):
+    if database.get_setting(connection, "derived_version", 0) < DERIVED_VERSION:
+        rebuild_derived(connection, log)
 
 
 def rebuild_derived(connection, log=print):
@@ -143,7 +149,8 @@ def rebuild_derived(connection, log=print):
                         topic_texts.extend(labels)
         elif primary_entity:
             topic_texts.extend(class_labels_for(primary_entity, class_labels))
-        topics = []
+        milestone = milestones.catalog().get(event["id"])
+        topics = [milestone["topic"]] if milestone else []
         kind_topic = classify.KIND_TOPICS.get(event["kind"])
         if kind_topic:
             topics.append(kind_topic)
@@ -168,6 +175,29 @@ def rebuild_derived(connection, log=print):
             base += 2
         score_rows.append((round(max(base, 0.0), 3), primary_qid, topics[0] if topics else None, event["id"]))
     duplicates = find_duplicates(connection, links_by_event)
+    people = {(event, person): role for event, person, role in people_rows}
+    topics = {(event, topic): primary for event, topic, primary in topic_rows}
+    parents = {(event, parent): (depth, via) for event, parent, depth, via in parent_rows}
+    subjects = {event["id"]: event["subject_qid"] for event in events}
+    roles = {"subject": 0, "participant": 1, "mentioned": 2}
+    for event, person, role in people_rows:
+        if event in duplicates:
+            key = (duplicates[event], person)
+            if role == "subject" and subjects[duplicates[event]] != person:
+                role = "mentioned"
+            if key not in people or roles[role] < roles[people[key]]:
+                people[key] = role
+    for event, topic, _ in topic_rows:
+        if event in duplicates:
+            topics.setdefault((duplicates[event], topic), 0)
+    for event, parent, depth, via in parent_rows:
+        if event in duplicates and parent != subjects[duplicates[event]]:
+            key = (duplicates[event], parent)
+            if key not in parents or parent_strength(depth, via) < parent_strength(*parents[key]):
+                parents[key] = (depth, via)
+    people_rows = [(event, person, role) for (event, person), role in people.items()]
+    topic_rows = [(event, topic, primary) for (event, topic), primary in topics.items()]
+    parent_rows = [(event, parent, depth, via) for (event, parent), (depth, via) in parents.items()]
     with connection:
         connection.execute("DELETE FROM event_people")
         connection.execute("DELETE FROM event_topics")
@@ -178,6 +208,7 @@ def rebuild_derived(connection, log=print):
         connection.executemany("UPDATE events SET base_score = ?, primary_qid = ?, primary_topic = ? WHERE id = ?", score_rows)
         connection.execute("UPDATE events SET duplicate_of = NULL")
         connection.executemany("UPDATE events SET duplicate_of = ? WHERE id = ?", [(canonical, duplicate) for duplicate, canonical in duplicates.items()])
+        database.set_setting(connection, "derived_version", DERIVED_VERSION)
     log(f"Derived data rebuilt: {len(events)} events, {len(people_rows)} person links, {len(parent_rows)} parent links, {len(duplicates)} duplicates merged")
 
 
@@ -188,7 +219,8 @@ def find_duplicates(connection, links_by_event):
         "WHERE source_key LIKE 'wikidata:%' AND kind IN ('span', 'point', 'beginning', 'ending', 'formation', 'dissolution')"
     ):
         wikidata_by_subject[row["subject_qid"]].append(dict(row))
-    duplicates = {}
+    duplicates = wikidata_duplicates(connection, links_by_event)
+    duplicates.update(milestones.duplicates(connection))
     for row in connection.execute(
         "SELECT id, start_day, end_day, start_precision, end_precision, is_span FROM events WHERE source_key LIKE 'enwiki:%' AND start_precision = ?",
         (timescale.PRECISION_DAY,),
@@ -206,4 +238,50 @@ def find_duplicates(connection, links_by_event):
                 break
             if row["id"] in duplicates:
                 break
+    for duplicate, canonical in duplicates.items():
+        while canonical in duplicates:
+            canonical = duplicates[canonical]
+        duplicates[duplicate] = canonical
+    return duplicates
+
+
+def wikidata_duplicates(connection, links_by_event):
+    events = [dict(row) for row in connection.execute(
+        "SELECT id, subject_qid, kind, start_day, end_day, start_precision, end_precision, is_span, calendar "
+        "FROM events WHERE source_key LIKE 'wikidata:%' ORDER BY id"
+    )]
+    labels = {row["qid"]: (row["label"] or "").casefold().strip() for row in connection.execute("SELECT qid, label FROM entities")}
+    duplicates, signatures = {}, {}
+    by_subject = defaultdict(list)
+
+    def dates(event):
+        return tuple(event[key] for key in ("start_day", "end_day", "start_precision", "end_precision", "is_span", "calendar"))
+
+    for event in events:
+        if not event["subject_qid"] or event["start_precision"] != timescale.PRECISION_DAY:
+            continue
+        related = tuple(sorted((qid, role) for qid, role in links_by_event.get(event["id"], []) if role != "subject"))
+        if event["kind"] in {"award", "marriage", "took_office", "left_office", "significant_event"} and not related:
+            continue
+        key = (event["subject_qid"], event["kind"], dates(event), related)
+        if key in signatures:
+            duplicates[event["id"]] = signatures[key]
+        else:
+            signatures[key] = event["id"]
+            by_subject[event["subject_qid"]].append(event)
+
+    for event in events:
+        if event["kind"] != "significant_event" or event["id"] in duplicates or event["start_precision"] != timescale.PRECISION_DAY:
+            continue
+        objects = [qid for qid, role in links_by_event.get(event["id"], []) if role == "object"]
+        if len(objects) != 1:
+            continue
+        target = objects[0]
+        candidates = [other for other in by_subject[target] if other["kind"] in {"span", "point", "beginning", "formation"} and dates(other) == dates(event)]
+        subject = labels.get(event["subject_qid"], "")
+        for kind in ("birth", "death"):
+            if labels.get(target) in {kind, f"{kind} of {subject}"} and subject:
+                candidates.extend(other for other in by_subject[event["subject_qid"]] if other["kind"] == kind and dates(other) == dates(event))
+        if candidates:
+            duplicates[event["id"]] = min(candidates, key=lambda other: (other["kind"] not in {"birth", "death"}, other["id"]))["id"]
     return duplicates

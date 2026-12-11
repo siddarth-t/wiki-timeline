@@ -3,13 +3,13 @@
   const MIN_VIEW_DAYS = 1;
   const MAX_VIEW_DAYS = 16e9 * DAYS_PER_YEAR;
   const AXIS_HEIGHT = 58;
-  const SPAN_LANE_HEIGHT = 24;
+  const SPAN_LANE_HEIGHT = 30;
   const SPAN_LAYER_TOP = 8;
-  const CARD_HEIGHT = 38;
-  const CARD_LANE_HEIGHT = 44;
-  const CARD_GAP = 12;
-  const MAX_CARD_WIDTH = 270;
-  const MIN_CARD_WIDTH = 70;
+  const CARD_HEIGHT = 64;
+  const CARD_LANE_HEIGHT = 82;
+  const CARD_GAP = 22;
+  const MAX_CARD_WIDTH = 230;
+  const MIN_CARD_WIDTH = 150;
   const SPAN_LABEL_MIN_WIDTH = 48;
   const BUCKET_PIXELS = 115;
   const LIVE_REFRESH_MS = 3000;
@@ -17,9 +17,8 @@
   const AXIS_LABEL_MARGIN = 26;
   const OVERVIEW_BINS = 160;
   const OVERVIEW_CONTEXT = 8;
-  const DISPLAY_FONT = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif";
-  const TEXT_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  const MONO_FONT = "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace";
+  const TEXT_FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
+  const MONO_FONT = "'Cascadia Mono', 'SF Mono', Consolas, monospace";
   const YEAR_LEVEL_NAMES = { 1e9: "billion years", 1e8: "100 million years", 1e7: "10 million years", 1e6: "million years", 1e5: "100,000 years", 1e4: "10,000 years", 1000: "millennium", 100: "century", 10: "decade", 1: "year" };
   const LEVELS = [
     ...[1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1000, 100, 10, 1].map((size) => ({ kind: "year", size, days: size * Calendar.DAYS_PER_YEAR })),
@@ -31,8 +30,8 @@
   const HUMAN_HISTORY_START_DAY = Calendar.daysFromCivil(-3499, 1, 1);
   const MAX_BREADCRUMBS = 4;
   const MAX_CHILDREN = 40;
-  const LIST_OPEN_MIN_WIDTH = 860;
-  const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const LIST_OPEN_MIN_WIDTH = 1440;
+  const MONTH_NAMES = Calendar.MONTH_NAMES;
   const FILTER_TYPES = ["parent", "person", "topic", "period"];
   const FILTER_TYPE_NAMES = { parent: "Part of", person: "Person", topic: "Topic", period: "Period" };
   const TOPIC_COLOR_VARIABLES = {
@@ -58,6 +57,18 @@
     emptyMessage: document.getElementById("empty-message"),
     summary: document.getElementById("dataset-summary"),
     viewRange: document.getElementById("view-range"),
+    viewCaption: document.getElementById("view-caption"),
+    organizeBy: document.getElementById("organize-by"),
+    periodRegions: document.getElementById("period-regions"),
+    regionOptions: document.getElementById("region-options"),
+    periodLevel: document.getElementById("period-level"),
+    periodBrowse: document.getElementById("period-browse"),
+    periodDialog: document.getElementById("period-dialog"),
+    periodSearch: document.getElementById("period-search"),
+    periodResults: document.getElementById("period-results"),
+    periodResultCount: document.getElementById("period-result-count"),
+    periodRows: document.getElementById("period-rows"),
+    periodNote: document.getElementById("period-note"),
     inViewCount: document.getElementById("in-view-count"),
     progress: document.getElementById("progress"),
     homeLink: document.getElementById("home-link"),
@@ -84,6 +95,10 @@
     detailContent: document.getElementById("detail-content"),
     detailClose: document.getElementById("detail-close"),
     syncStatus: document.getElementById("sync-status"),
+    explorer: document.getElementById("explorer"),
+    exploreToggle: document.getElementById("explore-toggle"),
+    explorerScrim: document.getElementById("explorer-scrim"),
+    themeToggle: document.getElementById("theme-toggle"),
   };
 
   const state = {
@@ -93,6 +108,10 @@
     height: 1,
     minDay: Calendar.daysFromCivil(-13800000000, 1, 1),
     maxDay: Calendar.daysFromCivil(Calendar.PRESENT_YEAR + 1, 1, 1),
+    organization: "calendar",
+    regions: [],
+    periodLevel: "auto",
+    periodFocus: null,
     filters: {},
     filterLabels: {},
     points: [],
@@ -104,6 +123,7 @@
     loadError: null,
     fetching: 0,
     cardLanes: new Map(),
+    clusters: new Map(),
     childCounts: { key: null, counts: null },
     childTimer: null,
     listKey: null,
@@ -114,8 +134,9 @@
     fetchTimer: null,
     hashTimer: null,
     renderQueued: false,
+    renderedView: null,
     selectedId: null,
-    meta: null,
+    detailTrigger: null,
     animation: null,
     facetSerial: 0,
     facetTimer: null,
@@ -144,13 +165,13 @@
   }
 
   function cardWidth(event, major) {
-    const titleWidth = textWidth(event.title, `600 ${major ? 16 : 14}px ${DISPLAY_FONT}`);
-    const dateWidth = textWidth(event.date, `10.5px ${MONO_FONT}`) + 14;
-    return Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, Math.ceil(Math.max(titleWidth, dateWidth)) + 20));
+    const titleWidth = textWidth(event.title, `${major ? 600 : 500} 13px ${TEXT_FONT}`);
+    const dateWidth = textWidth(event.date, `10px ${MONO_FONT}`);
+    return Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, Math.ceil(Math.max(titleWidth, dateWidth)) + 24));
   }
 
   function spanLabelWidth(span) {
-    return textWidth(span.title, `600 12px ${TEXT_FONT}`) + textWidth(span.date, `10.5px ${MONO_FONT}`) + 18;
+    return textWidth(span.title, `550 11px ${TEXT_FONT}`) + textWidth(span.date, `10px ${MONO_FONT}`) + 26;
   }
 
   function headingForView() {
@@ -210,6 +231,12 @@
 
   function animateTo(targetStart, targetSpan, duration = 550) {
     const target = clampView(targetStart, targetSpan);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      state.animation = null;
+      setView(target.start, target.span);
+      scheduleFetch(true);
+      return;
+    }
     const fromCenter = state.viewStart + state.viewSpan / 2;
     const toCenter = target.start + target.span / 2;
     const fromLogSpan = Math.log(state.viewSpan);
@@ -260,8 +287,50 @@
       element = create();
       elementCache.set(key, element);
     }
+    if (element.dataset.frame === "leaving") {
+      element.motion?.reverse();
+      element.inert = false;
+    }
     element.dataset.frame = "current";
     return element;
+  }
+
+  function animateMarker(element, distance, stem = false) {
+    element.riseDistance = distance;
+    element.isStem = stem;
+    if (element.hasEntered || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    element.hasEntered = true;
+    const frames = stem
+      ? [{ scale: "1 0", opacity: 0 }, { scale: "1 1", opacity: 1 }]
+      : [{ translate: `0 ${distance}px`, opacity: 0 }, { translate: "0 0", opacity: 1 }];
+    element.motion = element.animate(frames, { duration: 320, easing: "cubic-bezier(.2,.7,.2,1)", fill: "none" });
+  }
+
+  function retireElement(key, element) {
+    if (element.dataset.frame === "leaving") return;
+    const remove = () => {
+      if (element.dataset.frame === "leaving") {
+        element.remove();
+        elementCache.delete(key);
+      }
+    };
+    element.dataset.frame = "leaving";
+    element.inert = true;
+    if (element.riseDistance === undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      remove();
+      return;
+    }
+    if (element.motion?.playState === "running") {
+      element.motion.reverse();
+      element.motion.onfinish = remove;
+      return;
+    }
+    element.motion?.cancel();
+    element.motion = element.animate(element.isStem
+      ? [{ scale: "1 1", opacity: 1 }, { scale: "1 0", opacity: 0 }]
+      : [{ translate: "0 0", opacity: 1 }, { translate: `0 ${element.riseDistance}px`, opacity: 0 }],
+    { duration: 240, easing: "cubic-bezier(.4,0,.8,.3)", fill: "none" });
+    element.motion.onfinish = remove;
   }
 
   function renderAxis() {
@@ -280,10 +349,11 @@
   }
 
   function layoutSpans() {
-    const laneLimit = state.height > 560 ? 5 : state.height > 420 ? 4 : 3;
+    const availableLanes = Math.max(0, Math.floor((state.height - AXIS_HEIGHT - CARD_HEIGHT - 32) / SPAN_LANE_HEIGHT));
+    const laneLimit = Math.min(availableLanes, state.height > 560 ? 5 : state.height > 420 ? 4 : 3);
     const lanes = Array.from({ length: laneLimit }, () => []);
     const placed = [];
-    const ordered = [...state.spans].sort((a, b) => b.score - a.score);
+    const ordered = state.spans.filter(showTimelineEvent).sort((a, b) => b.score - a.score);
     for (const span of ordered) {
       const left = Math.max(0, dayToX(span.start));
       const right = Math.min(state.width + 4, dayToX(span.end + 1));
@@ -300,13 +370,38 @@
     return { placed, height: usedLanes ? SPAN_LAYER_TOP + usedLanes * SPAN_LANE_HEIGHT + 6 : 4 };
   }
 
+  function groupPoints(items) {
+    state.clusters.clear();
+    if (state.viewSpan <= 14) return items;
+    const groups = [];
+    for (const item of [...items].sort((a, b) => a.x - b.x)) {
+      const last = groups[groups.length - 1];
+      if (last && item.x - last[0].x < 12 && item.event.kind !== "cluster" && last[0].event.kind !== "cluster"
+          && item.event.id !== state.selectedId && last[0].event.id !== state.selectedId) last.push(item);
+      else groups.push([item]);
+    }
+    return groups.map((group) => {
+      if (group.length === 1) return group[0];
+      const leader = [...group].sort((a, b) => b.event.score - a.event.score || a.event.id.localeCompare(b.event.id))[0];
+      const event = {
+        ...leader.event, id: `cluster:${leader.event.id}`, kind: "cluster",
+        title: `${leader.event.title} · +${group.length - 1}`,
+        date: `${group.length} highlights · zoom in`,
+        zoomStart: Math.min(...group.map((item) => item.event.start)),
+        zoomEnd: Math.max(...group.map((item) => item.event.end + 1)),
+      };
+      state.clusters.set(event.id, event);
+      return { event, x: leader.x };
+    });
+  }
+
   function layoutPoints(topLimit) {
     const axisTop = state.height - AXIS_HEIGHT;
-    const laneCount = Math.max(1, Math.floor((axisTop - topLimit - 10) / CARD_LANE_HEIGHT));
+    const laneCount = Math.max(0, Math.floor((axisTop - topLimit - 12 - CARD_HEIGHT) / CARD_LANE_HEIGHT) + 1);
     const lanes = Array.from({ length: laneCount }, () => []);
-    const visible = state.points
+    const visible = groupPoints(state.points.filter(showTimelineEvent)
       .map((event) => ({ event, x: dayToX(event.start) }))
-      .filter((item) => item.x >= -2 && item.x <= state.width + 2);
+      .filter((item) => item.x >= -2 && item.x <= state.width + 2));
     visible.sort((a, b) => b.event.score - a.event.score || (a.event.id < b.event.id ? -1 : 1));
     const bucketDays = 2 ** Math.round(Math.log2(Math.max(1, (state.viewSpan * BUCKET_PIXELS) / state.width)));
     const leaders = new Map();
@@ -330,28 +425,18 @@
       return { ...item, left, width, alignRight, major };
     });
     const placed = [];
-    const waiting = [];
-    const place = (item, lane) => {
-      lanes[lane].push([item.left, item.left + item.width]);
-      placed.push({ ...item, top: axisTop - 12 - CARD_HEIGHT - lane * CARD_LANE_HEIGHT });
-      state.cardLanes.set(item.event.id, lane);
-    };
+    const unplaced = [];
     for (const item of candidates) {
       const previous = state.cardLanes.get(item.event.id);
-      if (previous !== undefined && previous < laneCount && fits(previous, item.left, item.width)) {
-        place(item, previous);
-      } else {
-        waiting.push(item);
-      }
-    }
-    const unplaced = [];
-    for (const item of waiting) {
-      const lane = Array.from({ length: laneCount }, (_, index) => index).find((index) => fits(index, item.left, item.width));
+      const lane = previous !== undefined && previous < laneCount && fits(previous, item.left, item.width)
+        ? previous : Array.from({ length: laneCount }, (_, index) => index).find((index) => fits(index, item.left, item.width));
       if (lane === undefined) {
         state.cardLanes.delete(item.event.id);
         unplaced.push(item);
       } else {
-        place(item, lane);
+        lanes[lane].push([item.left, item.left + item.width]);
+        placed.push({ ...item, top: axisTop - 12 - CARD_HEIGHT - lane * CARD_LANE_HEIGHT });
+        state.cardLanes.set(item.event.id, lane);
       }
     }
     return { placed, unplaced, axisTop };
@@ -471,17 +556,28 @@
   }
 
   function stepUnit(direction) {
+    if (stepNamedPeriod(direction)) return;
     const unit = currentUnit();
     if (unit.level < 0 || unit.human) return;
     goToUnit(unitAt(unit.level, direction > 0 ? unit.end + 0.5 : unit.start - 0.5));
   }
 
   function zoomOutOneLevel() {
+    const context = periodContext();
+    if (context && context.parents.length) { goToPeriod(context.parents[context.parents.length - 1]); return; }
+    if (context?.focus) {
+      state.periodFocus = null;
+      goToUnit({ start: Math.min(...context.pool.map((item) => item.start)), end: Math.max(...context.pool.map((item) => item.end)) });
+      return;
+    }
     const ancestors = ancestorsOf(currentUnit());
     if (ancestors.length) goToUnit(ancestors[ancestors.length - 1]);
   }
 
   function zoomInOneLevel() {
+    const context = periodContext();
+    const child = context && context.pool.find((item) => item.parent === context.focus?.id && item.start <= viewCenter() && item.end > viewCenter());
+    if (child) { goToPeriod(child); return; }
     const unit = currentUnit();
     if (unit.level < LEVELS.length - 1) goToUnit(unitAt(unit.level + 1, viewCenter()));
   }
@@ -495,17 +591,24 @@
     const ancestors = ancestorsOf(unit);
     const crumbs = ancestors.map((ancestor) => `<button type="button" class="crumb" data-start="${ancestor.start}" data-end="${ancestor.end}">${escapeHtml(unitLabel(ancestor))}</button>`);
     const crumbsHtml = crumbs.join(`<span class="crumb-separator" aria-hidden="true">›</span>`);
-    if (elements.breadcrumbs.dataset.html !== crumbsHtml) {
+    if (state.organization === "calendar" && elements.breadcrumbs.dataset.html !== crumbsHtml) {
       elements.breadcrumbs.innerHTML = crumbsHtml;
       elements.breadcrumbs.dataset.html = crumbsHtml;
     }
     elements.viewRange.textContent = unitLabel(unit);
+    elements.viewCaption.textContent = headingForView();
+    document.querySelectorAll("[data-view]").forEach((button) => {
+      const [start, end] = namedViewRange(button.dataset.view);
+      const active = Math.abs(state.viewStart - start) < 1 && Math.abs(state.viewSpan - (end - start)) < 1;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
     const steppable = unit.level >= 0 && !unit.human;
     elements.navPrev.disabled = !steppable || unit.start <= state.minDay;
     elements.navNext.disabled = !steppable || unit.end >= state.maxDay;
     const levelWord = steppable ? levelName(unit.level) : "";
-    elements.navPrev.setAttribute("aria-label", `Previous ${levelWord}`);
-    elements.navNext.setAttribute("aria-label", `Next ${levelWord}`);
+    elements.navPrev.setAttribute("aria-label", `Previous ${levelWord || "period"}`);
+    elements.navNext.setAttribute("aria-label", `Next ${levelWord || "period"}`);
     const parent = ancestors[ancestors.length - 1];
     elements.zoomOut.disabled = !parent;
     elements.zoomOutLabel.textContent = parent ? capitalized(levelName(parent.level)) : "Zoom out";
@@ -514,7 +617,184 @@
     elements.zoomIn.disabled = !canZoomIn;
     elements.zoomInLabel.textContent = canZoomIn ? capitalized(levelName(unit.level + 1)) : "Zoom in";
     elements.zoomIn.title = canZoomIn ? `Zoom in to one ${levelName(unit.level + 1)}` : "";
-    renderChildren(unit);
+    if (state.organization === "calendar") renderChildren(unit);
+    renderPeriodNavigation();
+  }
+
+  function periodContext() {
+    return state.organization === "calendar" ? null : Periods.context(state.organization, state.regions, state.viewStart, state.viewSpan, state.periodFocus);
+  }
+
+  function goToPeriod(period) {
+    state.periodFocus = period.id;
+    state.periodLevel = "auto";
+    elements.periodLevel.value = "auto";
+    goToUnit(period);
+  }
+
+  function stepNamedPeriod(direction) {
+    const context = periodContext();
+    if (!context?.focus) return false;
+    const siblings = context.pool.filter((item) => item.rank === context.focus.rank && item.region === context.focus.region).sort((a,b) => a.start-b.start);
+    const index = siblings.findIndex((item) => item.id === context.focus.id);
+    if (siblings[index + direction]) goToPeriod(siblings[index + direction]);
+    return true;
+  }
+
+  function updatePeriodControls() {
+    elements.organizeBy.value = state.organization;
+    const regional = !["calendar", "geological"].includes(state.organization);
+    elements.periodRegions.hidden = !regional;
+    elements.periodLevel.parentElement.hidden = state.organization !== "geological";
+    elements.periodLevel.value = state.periodLevel;
+    elements.periodBrowse.hidden = state.organization === "calendar";
+    const available = [...new Set(Periods.catalogue(state.organization).map((item) => item.region))];
+    elements.regionOptions.innerHTML = available.map((region) => `<label><input type="checkbox" value="${escapeHtml(region)}"${!state.regions.length || state.regions.includes(region) ? " checked" : ""}>${escapeHtml(region)}</label>`).join("");
+    elements.periodRegions.querySelector("summary").textContent = !state.regions.length ? "All regions" : state.regions.length === 1 ? state.regions[0] : `${state.regions.length} regions`;
+  }
+
+  function periodChoices(query) {
+    const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    return Periods.catalogue(state.organization, state.regions).filter((item) => {
+      const parent = Periods.items.find((other) => other.id === item.parent);
+      const text = `${item.label} ${item.region} ${item.range} ${parent?.label || ""}`.toLocaleLowerCase();
+      return terms.every((term) => text.includes(term));
+    }).sort((a, b) => a.start - b.start || a.rank - b.rank);
+  }
+
+  function renderPeriodPicker() {
+    const matches = periodChoices(elements.periodSearch.value);
+    const groups = new Map();
+    for (const item of matches) {
+      const group = state.organization === "geological" ? Periods.ranks[item.rank] : item.region;
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(item);
+    }
+    if (state.organization === "geological") {
+      const ordered = Periods.ranks.filter((rank) => groups.has(rank)).map((rank) => [rank, groups.get(rank)]);
+      groups.clear();
+      for (const [rank, items] of ordered) groups.set(rank, items);
+    }
+    elements.periodResultCount.textContent = `${Periods.modes[state.organization]} · ${matches.length} periods`;
+    elements.periodResults.innerHTML = [...groups].map(([label, items]) => `<section class="period-picker-group"><h3>${escapeHtml(label)}</h3><div>${items.map((item) => `<button type="button" class="period-choice${item.id === state.periodFocus ? " is-current" : ""}" data-period-choice="${item.id}"><span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.range)}</small></button>`).join("")}</div></section>`).join("")
+      || `<p class="period-no-results">No matching periods. Try another name or date.</p>`;
+    elements.periodResults.scrollTop = 0;
+  }
+
+  function renderPeriodNavigation() {
+    const context = periodContext();
+    elements.periodRows.hidden = !context;
+    elements.periodNote.hidden = !context;
+    if (!context) return;
+    const { pool, focus, parents } = context;
+    const rank = state.organization === "geological" && state.periodLevel !== "auto" ? Number(state.periodLevel) : context.rank;
+    const rows = Periods.rows(pool, state.viewStart, state.viewSpan, rank);
+    if (rows.length) elements.children.hidden = true;
+    else renderChildren(currentUnit());
+    const crumbs = [`<button type="button" class="crumb" data-period-home>${escapeHtml(Periods.modes[state.organization])}</button>`, ...parents.map((item) => `<button type="button" class="crumb" data-period="${item.id}">${escapeHtml(item.label)}</button>`)];
+    const crumbsHtml = crumbs.join(`<span class="crumb-separator" aria-hidden="true">›</span>`);
+    if (elements.breadcrumbs.dataset.html !== crumbsHtml) {
+      elements.breadcrumbs.innerHTML = crumbsHtml;
+      elements.breadcrumbs.dataset.html = crumbsHtml;
+    }
+    elements.viewRange.textContent = focus ? focus.label : Periods.modes[state.organization];
+    if (state.viewSpan > 1e5 * DAYS_PER_YEAR) {
+      const age = (day) => {
+        const years = (Calendar.daysFromCivil(1950, 1, 1) - day) / DAYS_PER_YEAR / 1e6;
+        return `${Number(Math.abs(years).toPrecision(4)).toLocaleString("en-US")} million years ${years >= 0 ? "ago" : "from now"}`;
+      };
+      elements.viewCaption.textContent = `Approx. ${age(state.viewStart)} – ${age(state.viewStart + state.viewSpan)}`;
+    }
+    if (focus) {
+      const siblings = pool.filter((item) => item.rank === focus.rank && item.region === focus.region).sort((a,b) => a.start-b.start);
+      const index = siblings.findIndex((item) => item.id === focus.id);
+      elements.navPrev.disabled = index === 0;
+      elements.navNext.disabled = index === siblings.length - 1;
+      elements.navPrev.setAttribute("aria-label", "Previous named period");
+      elements.navNext.setAttribute("aria-label", "Next named period");
+    }
+    if (focus && !parents.length) {
+      elements.zoomOut.disabled = false;
+      elements.zoomOutLabel.textContent = "All periods";
+      elements.zoomOut.title = "Show all periods in this organization";
+    }
+    if (parents.length) {
+      elements.zoomOut.disabled = false;
+      elements.zoomOutLabel.textContent = "Parent period";
+      elements.zoomOut.title = `Zoom out to ${parents[parents.length - 1].label}`;
+    }
+    if (focus && pool.some((item) => item.parent === focus.id && item.start <= viewCenter() && item.end > viewCenter())) {
+      elements.zoomIn.disabled = false;
+      elements.zoomInLabel.textContent = "Subperiod";
+      elements.zoomIn.title = "Zoom in to a smaller named period";
+    }
+    const html = rows.map(({label, lanes}) => `<div class="period-row"><span class="period-row-label">${escapeHtml(label)}</span>${lanes.map((lane) => `<div class="period-track">${lane.map((item) => {
+      const left = Math.max(0, (item.start - state.viewStart) / state.viewSpan * 100);
+      const right = Math.min(100, (item.end - state.viewStart) / state.viewSpan * 100);
+      return `<button type="button" class="period-section${item.id === focus?.id ? " is-current" : ""}" style="left:${left}%;width:${right-left}%" data-period="${item.id}" title="${escapeHtml(`${item.label} · ${item.range} · ${item.region}`)}" aria-label="${escapeHtml(`${item.label}, ${item.range}, ${item.region}`)}">${escapeHtml(item.label)}</button>`;
+    }).join("")}</div>`).join("")}</div>`).join("");
+    if (elements.periodRows.dataset.html !== html) {
+      elements.periodRows.innerHTML = html;
+      elements.periodRows.dataset.html = html;
+    }
+    const source = focus?.source;
+    elements.periodNote.innerHTML = `${rows.length ? "" : "No cataloged periods here; calendar sections shown. "}${state.organization === "geological" ? "Approximate boundaries · Ma = million years before 1950." : "Selected regional chronologies; approximate boundaries. Events stay worldwide."}${source ? ` <a href="${escapeHtml(source.url)}" target="_blank" rel="noopener">${escapeHtml(source.label)}</a>` : ""}`;
+  }
+
+  function attachPeriodHandlers() {
+    elements.organizeBy.addEventListener("change", () => {
+      state.organization = elements.organizeBy.value;
+      state.regions = [];
+      state.periodFocus = null;
+      state.periodLevel = "auto";
+      state.listKey = null;
+      updatePeriodControls();
+      scheduleRender();
+      scheduleHashUpdate();
+    });
+    elements.periodLevel.addEventListener("change", () => {
+      state.periodLevel = elements.periodLevel.value;
+      scheduleRender();
+      scheduleHashUpdate();
+    });
+    elements.regionOptions.addEventListener("change", () => {
+      const inputs = [...elements.regionOptions.querySelectorAll("input")];
+      const checked = inputs.filter((input) => input.checked).map((input) => input.value);
+      if (!checked.length) { updatePeriodControls(); return; }
+      state.regions = checked.length === inputs.length ? [] : checked;
+      state.periodFocus = null;
+      updatePeriodControls();
+      scheduleRender();
+      scheduleHashUpdate();
+    });
+    elements.periodBrowse.addEventListener("click", () => {
+      elements.periodSearch.value = "";
+      renderPeriodPicker();
+      elements.periodDialog.showModal();
+      elements.periodSearch.focus();
+    });
+    elements.periodSearch.addEventListener("input", renderPeriodPicker);
+    elements.periodResults.addEventListener("click", (event) => {
+      const id = event.target.closest("[data-period-choice]")?.dataset.periodChoice;
+      const period = periodChoices(elements.periodSearch.value).find((item) => item.id === id);
+      if (!period) return;
+      elements.periodDialog.close();
+      goToPeriod(period);
+    });
+    for (const container of [elements.breadcrumbs, elements.periodRows]) {
+      container.addEventListener("click", (event) => {
+        const period = Periods.items.find((item) => item.id === event.target.closest("[data-period]")?.dataset.period);
+        if (period) goToPeriod(period);
+        if (event.target.closest("[data-period-home]")) {
+          const pool = Periods.catalogue(state.organization, state.regions);
+          state.periodFocus = null;
+          if (pool.length) goToUnit({ start: Math.min(...pool.map((item) => item.start)), end: Math.max(...pool.map((item) => item.end)) });
+        }
+      });
+    }
+    document.addEventListener("click", (event) => {
+      if (!elements.periodRegions.contains(event.target)) elements.periodRegions.open = false;
+    });
   }
 
   function renderChildren(unit) {
@@ -564,11 +844,15 @@
     }
   }
 
+  function showTimelineEvent(event) {
+    return state.organization === "calendar" || !Periods.isPeriod(event);
+  }
+
   function renderList() {
     if (elements.eventList.hidden) return;
     const viewEnd = state.viewStart + state.viewSpan;
-    const spans = state.spans.filter((span) => span.end >= state.viewStart && span.start <= viewEnd).map((span) => ({ ...span, isSpan: true }));
-    const points = state.points.filter((point) => point.start >= state.viewStart && point.start <= viewEnd);
+    const spans = state.spans.filter(showTimelineEvent).filter((span) => span.end >= state.viewStart && span.start <= viewEnd).map((span) => ({ ...span, isSpan: true }));
+    const points = state.points.filter(showTimelineEvent).filter((point) => point.start >= state.viewStart && point.start <= viewEnd);
     const ongoing = spans.filter((span) => span.start < state.viewStart).sort((a, b) => b.score - a.score);
     const items = [...spans.filter((span) => span.start >= state.viewStart), ...points].sort((a, b) => a.start - b.start || b.score - a.score);
     const key = `${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}`;
@@ -602,13 +886,14 @@
   }
 
   function highlightEvent(eventId, on) {
-    for (const key of [`card:${eventId}`, `span:${eventId}`]) {
+    for (const key of [`card:${eventId}`, `span:${eventId}`, `stem:${eventId}`, `dot:${eventId}`]) {
       const element = elementCache.get(key);
       if (element) element.classList.toggle("is-hovered", on);
     }
   }
 
   function setListOpen(open) {
+    if (open && !elements.detailPanel.hidden) closeDetail();
     elements.eventList.hidden = !open;
     elements.listToggle.setAttribute("aria-pressed", String(open));
     state.listKey = null;
@@ -642,7 +927,11 @@
         if (target) goToUnit({ start: parseFloat(target.dataset.start), end: parseFloat(target.dataset.end) });
       });
     }
-    elements.listToggle.addEventListener("click", () => setListOpen(elements.eventList.hidden));
+    elements.listToggle.addEventListener("click", () => setListOpen(!elements.detailPanel.hidden || elements.eventList.hidden));
+    document.getElementById("list-close").addEventListener("click", () => {
+      setListOpen(false);
+      elements.listToggle.focus();
+    });
     elements.eventListItems.addEventListener("click", (event) => {
       const item = event.target.closest("[data-event-id]");
       if (item) selectEvent(item.dataset.eventId);
@@ -664,12 +953,17 @@
   function render() {
     state.width = Math.max(1, elements.stage.clientWidth);
     state.height = Math.max(1, elements.stage.clientHeight);
-    for (const element of elementCache.values()) element.dataset.frame = "stale";
+    const previousView = state.renderedView;
+    elements.stage.classList.toggle("is-navigating", !!previousView
+      && (previousView.start !== state.viewStart || previousView.span !== state.viewSpan));
+    state.renderedView = { start: state.viewStart, span: state.viewSpan };
+    for (const element of elementCache.values()) if (element.dataset.frame !== "leaving") element.dataset.frame = "stale";
 
     const spanLayout = layoutSpans();
     for (const item of spanLayout.placed) {
       const element = reuseElement(`span:${item.span.id}`, () => createSpanElement(item.span));
-      element.style.transform = `translate(${item.left.toFixed(1)}px, ${(item.lane * SPAN_LANE_HEIGHT).toFixed(0)}px)`;
+      element.style.left = `${item.left.toFixed(1)}px`;
+      element.style.top = `${item.lane * SPAN_LANE_HEIGHT}px`;
       const width = Math.max(8, item.right - item.left);
       element.style.width = `${width.toFixed(1)}px`;
       element.classList.toggle("is-narrow", width < SPAN_LABEL_MIN_WIDTH);
@@ -681,22 +975,36 @@
     const pointLayout = layoutPoints(spanLayout.height + 4);
     for (const item of pointLayout.placed) {
       const card = reuseElement(`card:${item.event.id}`, () => createCardElement(item.event));
-      card.style.transform = `translate(${item.left.toFixed(1)}px, ${item.top.toFixed(0)}px)`;
+      if (item.event.kind === "cluster") {
+        card.querySelector(".flag-date").textContent = item.event.date;
+        card.querySelector(".flag-title").textContent = item.event.title;
+        card.title = `${item.event.title} (${item.event.date})`;
+      }
+      card.style.left = `${item.x.toFixed(1)}px`;
+      card.style.top = `${item.top.toFixed(0)}px`;
+      card.style.transform = `translateX(${(item.left - item.x).toFixed(1)}px)`;
       card.style.width = `${item.width}px`;
+      card.style.setProperty("--anchor", `${(item.x - item.left).toFixed(1)}px`);
       card.classList.toggle("align-right", item.alignRight);
       card.classList.toggle("is-major", item.major);
       card.classList.toggle("is-selected", item.event.id === state.selectedId);
       const stem = reuseElement(`stem:${item.event.id}`, () => createDecoration("event-stem", item.event));
-      stem.style.transform = `translate(${item.x.toFixed(1)}px, ${(item.top + CARD_HEIGHT).toFixed(0)}px)`;
-      stem.style.height = `${Math.max(0, pointLayout.axisTop - item.top - CARD_HEIGHT)}px`;
+      stem.style.left = `${item.x.toFixed(1)}px`;
+      stem.style.top = `${(item.top + 11).toFixed(0)}px`;
+      stem.style.height = `${Math.max(0, pointLayout.axisTop - item.top - 11)}px`;
       const dot = reuseElement(`dot:${item.event.id}`, () => createDecoration("event-dot", item.event));
-      dot.style.transform = `translate(${item.x.toFixed(1)}px, ${(pointLayout.axisTop - 3.5).toFixed(1)}px)`;
+      stem.classList.toggle("is-selected", item.event.id === state.selectedId);
+      dot.classList.toggle("is-selected", item.event.id === state.selectedId);
+      dot.style.left = `${item.x.toFixed(1)}px`;
+      dot.style.top = `${(pointLayout.axisTop - 3.5).toFixed(1)}px`;
+      animateMarker(card, pointLayout.axisTop - item.top - 11);
+      animateMarker(stem, 0, true);
+      animateMarker(dot, 0);
     }
 
     for (const [key, element] of elementCache) {
       if (element.dataset.frame === "stale") {
-        element.remove();
-        elementCache.delete(key);
+        retireElement(key, element);
       }
     }
 
@@ -714,7 +1022,7 @@
       const fetching = state.fetching
         ? ` · fetching ${state.fetching} decade${state.fetching === 1 ? "" : "s"} from Wikipedia…`
         : "";
-      elements.inViewCount.textContent = `Showing ${headingForView()} · ${visibleCount < state.inView ? `${visibleCount} of ${total}` : total} event${state.inView === 1 ? "" : "s"}${fetching}`;
+      elements.inViewCount.textContent = `${visibleCount} highlighted · ${total} in this period${fetching}`;
     }
     renderNavigator();
     renderList();
@@ -726,6 +1034,8 @@
         ? "Fetching this period from Wikipedia…"
         : Object.keys(state.filters).length
         ? "No events match these filters in this period. Zoom out, pan, or remove a filter."
+        : state.organization !== "calendar" && state.inView > 0
+        ? "No event markers in this view. Period labels are shown above."
         : "No events in this period yet. Zoom out or pan to explore.";
     }
   }
@@ -748,7 +1058,7 @@
     element.className = "event-flag";
     element.dataset.eventId = event.id;
     element.style.setProperty("--topic-color", topicColor(event.topic));
-    element.innerHTML = `<span class="flag-title">${escapeHtml(event.title)}</span><span class="flag-date">${escapeHtml(event.date)}</span>`;
+    element.innerHTML = `<span class="flag-date">${escapeHtml(event.date)}</span><span class="flag-title">${escapeHtml(event.title)}</span>`;
     element.title = `${event.title} (${event.date})`;
     elements.pointLayer.appendChild(element);
     return element;
@@ -847,6 +1157,10 @@
       params.set("start", Math.round(state.viewStart));
       params.set("span", Math.max(1, Math.round(state.viewSpan)));
       if (state.selectedId) params.set("event", state.selectedId);
+      if (state.organization !== "calendar") params.set("organize", state.organization);
+      if (state.regions.length) params.set("regions", state.regions.join("|"));
+      if (state.periodFocus) params.set("section", state.periodFocus);
+      if (state.periodLevel !== "auto") params.set("level", state.periodLevel);
       history.replaceState(null, "", `#${params}`);
     }, 250);
   }
@@ -863,6 +1177,11 @@
     for (const type of FILTER_TYPES) {
       if (params.get(type)) result.filters[type] = params.get(type);
     }
+    result.organization = Object.hasOwn(Periods.modes, params.get("organize")) ? params.get("organize") : "calendar";
+    const regions = new Set(Periods.catalogue(result.organization).map((item) => item.region));
+    result.regions = [...new Set((params.get("regions") || "").split("|"))].filter((region) => regions.has(region));
+    result.periodFocus = Periods.catalogue(result.organization, result.regions).some((item) => item.id === params.get("section")) ? params.get("section") : null;
+    result.periodLevel = ["0", "1", "2", "3"].includes(params.get("level")) ? params.get("level") : "auto";
     result.event = params.get("event");
     return result;
   }
@@ -928,6 +1247,14 @@
       }
     }
 
+    elements.stage.addEventListener("pointerover", (event) => {
+      const target = event.target.closest("[data-event-id]");
+      if (target) highlightEvent(target.dataset.eventId, true);
+    });
+    elements.stage.addEventListener("pointerout", (event) => {
+      const target = event.target.closest("[data-event-id]");
+      if (target) highlightEvent(target.dataset.eventId, false);
+    });
     elements.stage.addEventListener("pointerup", finish);
     elements.stage.addEventListener("pointercancel", finish);
 
@@ -960,7 +1287,7 @@
 
     elements.stage.addEventListener("keydown", (event) => {
       if (handleNavigationKey(event)) return;
-      if (event.key === "Enter" && event.target.dataset.eventId) {
+      if ((event.key === "Enter" || event.key === " ") && event.target.dataset.eventId) {
         event.preventDefault();
         selectEvent(event.target.dataset.eventId);
       }
@@ -968,16 +1295,29 @@
   }
 
   async function selectEvent(eventId) {
+    const cluster = state.clusters.get(eventId) || state.points.find((event) => event.id === eventId && event.kind === "cluster");
+    if (cluster) {
+      const span = Math.min(state.viewSpan / 2, Math.max(1, cluster.zoomEnd - cluster.zoomStart) * 1.15);
+      const center = (cluster.zoomStart + cluster.zoomEnd) / 2;
+      setView(center - span / 2, span);
+      elements.stage.focus({ preventScroll: true });
+      return;
+    }
+    if (elements.detailPanel.hidden) state.detailTrigger = document.activeElement;
     state.selectedId = eventId;
     scheduleRender();
     scheduleHashUpdate();
     elements.detailPanel.hidden = false;
+    elements.listToggle.setAttribute("aria-pressed", "false");
+    elements.detailClose.focus({ preventScroll: true });
     elements.detailContent.innerHTML = `<p class="detail-kicker">Loading…</p>`;
     try {
       const response = await fetch(`api/event?id=${encodeURIComponent(eventId)}`);
       if (!response.ok) throw new Error("This event is no longer in the database.");
       const detail = await response.json();
       if (state.selectedId !== eventId) return;
+      state.selectedId = detail.id;
+      scheduleHashUpdate();
       elements.detailContent.innerHTML = renderDetail(detail);
       elements.detailContent.dataset.start = detail.start;
       elements.detailContent.dataset.end = detail.end;
@@ -990,6 +1330,11 @@
   function closeDetail() {
     state.selectedId = null;
     elements.detailPanel.hidden = true;
+    elements.listToggle.setAttribute("aria-pressed", String(!elements.eventList.hidden));
+    const trigger = state.detailTrigger;
+    if (trigger && trigger.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
+    else elements.stage.focus({ preventScroll: true });
+    state.detailTrigger = null;
     scheduleRender();
     scheduleHashUpdate();
   }
@@ -1007,6 +1352,7 @@
     const sections = [];
     sections.push(`<p class="detail-kicker">${escapeHtml(detail.date)}</p>`);
     sections.push(`<h2>${escapeHtml(detail.title)}</h2>`);
+    sections.push(`<div class="detail-actions"><button type="button" data-action="zoom-to-event">Zoom to this event</button></div>`);
     if (detail.description) {
       sections.push(`<p class="detail-description">${escapeHtml(detail.description)}</p>`);
     }
@@ -1042,12 +1388,14 @@
     }
     sections.push(`<div class="detail-section"><h3>Sources</h3><ul class="detail-links">${sourceLinks.join("")}</ul></div>`);
     if (detail.alsoDescribed.length) {
-      const notes = detail.alsoDescribed
-        .map((item) => `<div class="also-described">${escapeHtml(item.text)}<br><small>Also listed on <a href="${escapeHtml(item.source)}" target="_blank" rel="noopener">Wikipedia: ${escapeHtml(item.page)}</a> (<a href="${escapeHtml(item.permanent)}" target="_blank" rel="noopener">revision</a>, CC BY-SA 4.0). Merged because the date and linked article match exactly.</small></div>`)
-        .join("");
+      const notes = detail.alsoDescribed.map((item) => {
+        const revision = item.sourceName.startsWith("Wikipedia:") && item.permanent
+          ? ` (<a href="${escapeHtml(item.permanent)}" target="_blank" rel="noopener">revision ${escapeHtml(item.revision)}</a>)` : "";
+        const license = item.licenseUrl ? `, <a href="${escapeHtml(item.licenseUrl)}" target="_blank" rel="noopener">${escapeHtml(item.license)}</a>` : "";
+        return `<div class="also-described">${escapeHtml(item.text)}<br><small>Also recorded on <a href="${escapeHtml(item.source)}" target="_blank" rel="noopener">${escapeHtml(item.sourceName)}</a>${revision}${license}. Matched by event and date.</small></div>`;
+      }).join("");
       sections.push(`<div class="detail-section"><h3>Also described</h3>${notes}</div>`);
     }
-    sections.push(`<div class="detail-actions"><button type="button" data-action="zoom-to-event">Zoom to this event</button></div>`);
     return sections.join("");
   }
 
@@ -1073,6 +1421,9 @@
   }
 
   function renderFilterChips() {
+    document.querySelectorAll("[data-topic]").forEach((button) => {
+      button.setAttribute("aria-pressed", String(state.filters.topic === button.dataset.topic));
+    });
     elements.activeFilters.innerHTML = FILTER_TYPES.filter((type) => state.filters[type])
       .map(
         (type) =>
@@ -1244,6 +1595,11 @@
     elements.overviewEnd.textContent = overviewLabel(overview.end, span);
   }
 
+  function resizeViewEdge(edge, day, start = state.viewStart, end = state.viewStart + state.viewSpan) {
+    const span = Math.min(MAX_VIEW_DAYS, Math.max(MIN_VIEW_DAYS, edge === "start" ? end - day : day - start));
+    setView(edge === "start" ? end - span : start, span);
+  }
+
   function attachOverviewHandlers() {
     let drag = null;
     const dayAt = (clientX) => {
@@ -1255,16 +1611,19 @@
       if (!state.overview || (event.button !== 0 && event.pointerType === "mouse")) return;
       stopAnimation();
       elements.overview.setPointerCapture(event.pointerId);
-      if (event.target !== elements.overviewWindow) {
+      const edge = event.target.closest("[data-edge]")?.dataset.edge;
+      if (!edge && !elements.overviewWindow.contains(event.target)) {
         setView(dayAt(event.clientX) - state.viewSpan / 2, state.viewSpan);
       }
-      drag = { startDay: dayAt(event.clientX), startView: state.viewStart };
+      drag = { edge, startDay: dayAt(event.clientX), startView: state.viewStart, endView: state.viewStart + state.viewSpan };
       state.overviewDragging = true;
       elements.overview.classList.add("is-dragging");
     });
     elements.overview.addEventListener("pointermove", (event) => {
       if (!drag) return;
-      setView(drag.startView + dayAt(event.clientX) - drag.startDay, state.viewSpan);
+      const delta = dayAt(event.clientX) - drag.startDay;
+      if (drag.edge) resizeViewEdge(drag.edge, (drag.edge === "start" ? drag.startView : drag.endView) + delta, drag.startView, drag.endView);
+      else setView(drag.startView + delta, drag.endView - drag.startView);
     });
     const finish = () => {
       if (!drag) return;
@@ -1277,10 +1636,12 @@
     elements.overview.addEventListener("pointerup", finish);
     elements.overview.addEventListener("pointercancel", finish);
     elements.overview.addEventListener("keydown", (event) => {
-      const step = state.viewSpan * 0.5;
-      if (event.key === "ArrowLeft") setView(state.viewStart - step, state.viewSpan);
-      else if (event.key === "ArrowRight") setView(state.viewStart + step, state.viewSpan);
-      else return;
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      stopAnimation();
+      const edge = event.target.dataset.edge;
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      if (edge) resizeViewEdge(edge, (edge === "start" ? state.viewStart : state.viewStart + state.viewSpan) + direction * state.viewSpan * 0.1);
+      else setView(state.viewStart + direction * state.viewSpan * 0.5, state.viewSpan);
       event.preventDefault();
     });
   }
@@ -1340,6 +1701,7 @@
       }
     });
     document.addEventListener("keydown", (event) => {
+      if (document.querySelector("dialog[open]")) return;
       const typing = event.target.closest && event.target.closest("input, textarea");
       if (event.key === "/" && !typing) {
         event.preventDefault();
@@ -1354,7 +1716,10 @@
       showNamedView("human");
     });
     document.querySelectorAll("[data-view]").forEach((button) => {
-      button.addEventListener("click", () => showNamedView(button.dataset.view));
+      button.addEventListener("click", () => {
+        showNamedView(button.dataset.view);
+        setExplorerOpen(false);
+      });
     });
 
     new ResizeObserver(() => {
@@ -1386,7 +1751,6 @@
     try {
       const response = await fetch("api/meta");
       const meta = await response.json();
-      state.meta = meta;
       if (meta.first) state.minDay = meta.first.day;
       if (meta.totalEvents === 0) {
         elements.summary.textContent = "This timeline has no events yet.";
@@ -1406,7 +1770,65 @@
     }
   }
 
+  function setExplorerOpen(open) {
+    const wasOpen = elements.explorer.classList.contains("is-open");
+    elements.explorer.classList.toggle("is-open", open);
+    elements.exploreToggle.setAttribute("aria-expanded", String(open));
+    elements.explorerScrim.hidden = !open;
+    if (open) elements.explorer.querySelector("button").focus();
+    else if (wasOpen) elements.exploreToggle.focus();
+  }
+
+  function attachExplorerHandlers() {
+    let savedTheme;
+    try { savedTheme = localStorage.getItem("wikitimeline-theme"); } catch (_) {}
+    const applyTheme = (theme) => {
+      document.documentElement.dataset.theme = theme;
+      const label = `Switch to ${theme === "dark" ? "light" : "dark"} theme`;
+      elements.themeToggle.setAttribute("aria-label", label);
+      elements.themeToggle.title = label;
+      document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#111820" : "#ffffff";
+    };
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    applyTheme(["light", "dark"].includes(savedTheme) ? savedTheme : preference.matches ? "dark" : "light");
+    elements.themeToggle.addEventListener("click", () => {
+      savedTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme(savedTheme);
+      try { localStorage.setItem("wikitimeline-theme", savedTheme); } catch (_) {}
+    });
+    preference.addEventListener("change", () => {
+      if (!["light", "dark"].includes(savedTheme)) applyTheme(preference.matches ? "dark" : "light");
+    });
+    elements.exploreToggle.addEventListener("click", () => setExplorerOpen(!elements.explorer.classList.contains("is-open")));
+    elements.explorerScrim.addEventListener("click", () => setExplorerOpen(false));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && elements.explorer.classList.contains("is-open")) setExplorerOpen(false);
+    });
+    window.matchMedia("(max-width: 860px)").addEventListener("change", () => setExplorerOpen(false));
+    document.querySelectorAll("[data-topic]").forEach((button) => {
+      button.setAttribute("aria-pressed", "false");
+      button.addEventListener("click", () => {
+        const topic = button.dataset.topic;
+        if (state.filters.topic === topic) removeFilter("topic");
+        else applyFilter("topic", topic, topic);
+        setExplorerOpen(false);
+      });
+    });
+    document.getElementById("more-topics").addEventListener("click", () => {
+      setExplorerOpen(false);
+      elements.searchInput.focus();
+    });
+    document.querySelectorAll("[data-dialog]").forEach((button) => {
+      button.addEventListener("click", () => document.getElementById(button.dataset.dialog).showModal());
+    });
+    document.querySelectorAll("[data-close-dialog]").forEach((button) => {
+      button.addEventListener("click", () => button.closest("dialog").close());
+    });
+  }
+
   async function start() {
+    attachExplorerHandlers();
+    attachPeriodHandlers();
     attachPointerHandlers();
     attachControlHandlers();
     attachOverviewHandlers();
@@ -1416,6 +1838,12 @@
     state.height = Math.max(1, elements.stage.clientHeight);
     const saved = readHash();
     state.filters = saved.filters;
+    state.organization = saved.organization;
+    state.regions = saved.regions;
+    state.periodFocus = saved.periodFocus;
+    state.periodLevel = saved.periodLevel;
+    state.listKey = null;
+    updatePeriodControls();
     loadFilterLabels();
     if (saved.start !== undefined) {
       setView(saved.start, saved.span);
@@ -1431,6 +1859,12 @@
   function applyHashFromLocation() {
     const saved = readHash();
     state.filters = saved.filters;
+    state.organization = saved.organization;
+    state.regions = saved.regions;
+    state.periodFocus = saved.periodFocus;
+    state.periodLevel = saved.periodLevel;
+    state.listKey = null;
+    updatePeriodControls();
     state.filterLabels = {};
     state.loaded = null;
     loadFilterLabels();

@@ -144,6 +144,13 @@ CREATE TABLE IF NOT EXISTS sync_queue (
     PRIMARY KEY (run_id, item_key)
 );
 
+CREATE TABLE IF NOT EXISTS live_cache (
+    table_name TEXT NOT NULL,
+    record_key TEXT NOT NULL,
+    last_used REAL NOT NULL,
+    PRIMARY KEY (table_name, record_key)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -164,14 +171,30 @@ def utc_now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+class Connection(sqlite3.Connection):
+    cache_fetch = False
+    pin_imports = False
+
+
 def connect(path=None):
     database_path = Path(path or DEFAULT_DATABASE_PATH)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(database_path, timeout=30)
+    connection = sqlite3.connect(database_path, timeout=30, factory=Connection)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA synchronous=NORMAL")
     connection.executescript(SCHEMA)
+    connection.create_function("cache_fetch", 0, lambda: connection.cache_fetch)
+    connection.create_function("pin_imports", 0, lambda: connection.pin_imports)
+    for table, key in (("sources", "source_key"), ("entities", "qid"), ("class_labels", "qid"), ("wiki_titles", "title")):
+        connection.executescript(f"""
+            CREATE TEMP TRIGGER cache_{table} AFTER INSERT ON main.{table} WHEN cache_fetch() BEGIN
+                INSERT OR IGNORE INTO live_cache VALUES ('{table}', NEW.{key}, CAST(strftime('%s', 'now') AS INTEGER));
+            END;
+            CREATE TEMP TRIGGER pin_{table} AFTER UPDATE ON main.{table} WHEN pin_imports() BEGIN
+                DELETE FROM live_cache WHERE table_name = '{table}' AND record_key = NEW.{key};
+            END;
+        """)
     return connection
 
 

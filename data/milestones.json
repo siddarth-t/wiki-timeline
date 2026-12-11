@@ -1,0 +1,341 @@
+{
+  "sources": {
+    "nhm": [
+      "Natural History Museum",
+      "https://www.nhm.ac.uk/discover/origin-of-life-on-earth.html"
+    ],
+    "asu": [
+      "ASU Institute of Human Origins",
+      "https://iho.asu.edu/accessible-timeline"
+    ],
+    "nps": [
+      "US National Park Service",
+      "https://www.nps.gov/subjects/fossils/mass-extinctions-through-geologic-time.htm"
+    ],
+    "nasa": [
+      "NASA",
+      "https://science.nasa.gov/universe/overview/"
+    ],
+    "getty": [
+      "Getty",
+      "https://www.getty.edu/art/exhibitions/mesopotamia/explore.html"
+    ],
+    "indus": [
+      "The Metropolitan Museum of Art",
+      "https://www.metmuseum.org/de/toah/ht/02/ssa.html"
+    ],
+    "china": [
+      "The Metropolitan Museum of Art",
+      "https://www.metmuseum.org/de/toah/ht/03/eac"
+    ],
+    "caral": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/list/1269"
+    ],
+    "zimbabwe": [
+      "UNESCO World Heritage Centre",
+      "https://whc.unesco.org/en/list/364"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "first-stars",
+      "title": "First stars begin shining",
+      "source": "nasa",
+      "description": "Starlight ends the cosmic dark ages; the timing remains uncertain.",
+      "topic": "Space & astronomy",
+      "years_ago": 13600000000,
+      "date": "c. 13.6 billion years ago"
+    },
+    {
+      "id": "chloroplasts",
+      "title": "Chloroplasts emerge",
+      "source": "nhm",
+      "description": "Engulfed photosynthetic bacteria become partners inside other cells.",
+      "topic": "Earth & life",
+      "years_ago": 2000000000,
+      "date": "c. 2 billion years ago"
+    },
+    {
+      "id": "land-plants",
+      "title": "Plants spread onto land",
+      "source": "nhm",
+      "description": "Plants begin establishing terrestrial ecosystems.",
+      "topic": "Earth & life",
+      "years_ago": 500000000,
+      "date": "c. 500 million years ago"
+    },
+    {
+      "id": "land-arthropods",
+      "title": "Arthropods colonize land",
+      "source": "nhm",
+      "description": "Silurian fossils document early land-dwelling myriapods and arachnids.",
+      "topic": "Earth & life",
+      "years_ago": 430000000,
+      "date": "c. 430 million years ago"
+    },
+    {
+      "id": "vascular-plants",
+      "title": "Plants develop vascular systems",
+      "source": "nhm",
+      "description": "Internal transport carries water and nutrients through plants.",
+      "topic": "Earth & life",
+      "years_ago": 420000000,
+      "date": "c. 420 million years ago"
+    },
+    {
+      "id": "early-forests",
+      "title": "Early forests take root",
+      "source": "nhm",
+      "description": "Roots, leaves and trees transform land environments.",
+      "topic": "Earth & life",
+      "years_ago": 390000000,
+      "date": "c. 390 million years ago"
+    },
+    {
+      "id": "land-vertebrates",
+      "title": "Vertebrates venture onto land",
+      "source": "nhm",
+      "description": "Lobe-finned fish show adaptations for shallow shores.",
+      "topic": "Earth & life",
+      "years_ago": 370000000,
+      "date": "c. 370 million years ago"
+    },
+    {
+      "id": "reptile-eggs",
+      "title": "Reptile eggs support life away from water",
+      "source": "nhm",
+      "description": "Eggs adapted to land reduce dependence on aquatic reproduction.",
+      "topic": "Earth & life",
+      "years_ago": 315000000,
+      "date": "c. 315 million years ago"
+    },
+    {
+      "id": "early-mammals",
+      "title": "Early mammal relatives appear",
+      "source": "nhm",
+      "description": "Small mammal-like animals emerge during the Triassic.",
+      "topic": "Earth & life",
+      "years_ago": 235000000,
+      "date": "c. 235 million years ago"
+    },
+    {
+      "id": "flowering-plants",
+      "title": "Flowering plants diversify",
+      "source": "nhm",
+      "description": "Flowers and insect pollination proliferate during the Cretaceous.",
+      "topic": "Earth & life",
+      "years_ago": 100000000,
+      "date": "c. 100 million years ago"
+    },
+    {
+      "id": "ordovician-extinction",
+      "title": "End-Ordovician mass extinction",
+      "source": "nps",
+      "description": "Glaciation and sea-level changes devastate marine ecosystems.",
+      "topic": "Earth & life",
+      "years_ago": 444000000,
+      "date": "c. 444 million years ago",
+      "aliases": [
+        "Ordovician-Silurian mass extinction",
+        "Ordovician-Silurian extinction events"
+      ]
+    },
+    {
+      "id": "devonian-extinction",
+      "title": "Late Devonian mass extinction",
+      "source": "nps",
+      "description": "Repeated losses strike marine life, including major reef-building groups.",
+      "topic": "Earth & life",
+      "years_ago": 372000000,
+      "date": "c. 372 million years ago",
+      "aliases": [
+        "Late Devonian extinction"
+      ]
+    },
+    {
+      "id": "triassic-extinction",
+      "title": "End-Triassic mass extinction",
+      "source": "nps",
+      "description": "Widespread volcanism accompanies major losses on land and in the sea.",
+      "topic": "Earth & life",
+      "years_ago": 200000000,
+      "date": "c. 200 million years ago",
+      "aliases": [
+        "Triassic-Jurassic mass extinction",
+        "Triassic-Jurassic extinction event"
+      ]
+    },
+    {
+      "id": "hominin-split",
+      "title": "Human and chimpanzee lineages diverge",
+      "source": "asu",
+      "description": "The ancestral lineages separate over an uncertain interval.",
+      "topic": "Earth & life",
+      "years_ago": 7500000,
+      "date": "c. 7.5 million years ago"
+    },
+    {
+      "id": "early-bipedalism",
+      "title": "Early evidence of upright walking",
+      "source": "asu",
+      "description": "Some early hominins show adaptations for walking on two legs.",
+      "topic": "Earth & life",
+      "years_ago": 6500000,
+      "date": "c. 6.5 million years ago"
+    },
+    {
+      "id": "early-stone-tools",
+      "title": "Early stone tool use",
+      "source": "asu",
+      "description": "Stone-tool evidence predates the emergence of our genus.",
+      "topic": "Science & technology",
+      "years_ago": 3300000,
+      "date": "c. 3.3 million years ago"
+    },
+    {
+      "id": "early-homo",
+      "title": "Early evidence of the genus Homo",
+      "source": "asu",
+      "description": "Fossils document the early presence of our genus.",
+      "topic": "Earth & life",
+      "years_ago": 2800000,
+      "date": "c. 2.8 million years ago"
+    },
+    {
+      "id": "early-migration",
+      "title": "Early humans leave Africa",
+      "source": "asu",
+      "description": "Hominins expand beyond Africa.",
+      "topic": "Earth & life",
+      "years_ago": 1800000,
+      "date": "c. 1.8 million years ago"
+    },
+    {
+      "id": "acheulean-tools",
+      "title": "Acheulean handaxes appear",
+      "source": "asu",
+      "description": "Shaped stone handaxes mark a lasting technological tradition.",
+      "topic": "Science & technology",
+      "years_ago": 1700000,
+      "date": "c. 1.7 million years ago"
+    },
+    {
+      "id": "controlled-fire",
+      "title": "Evidence of controlled fire",
+      "source": "asu",
+      "description": "Archaeological evidence documents controlled fire use.",
+      "topic": "Science & technology",
+      "years_ago": 800000,
+      "date": "c. 800,000 years ago"
+    },
+    {
+      "id": "modern-humans",
+      "title": "Early Homo sapiens in Africa",
+      "source": "asu",
+      "description": "Fossils document early members of our species.",
+      "topic": "Earth & life",
+      "years_ago": 300000,
+      "date": "c. 300,000 years ago"
+    },
+    {
+      "id": "coastal-foraging",
+      "title": "Coastal foraging at Pinnacle Point",
+      "source": "asu",
+      "description": "People exploit coastal resources in southern Africa.",
+      "topic": "Earth & life",
+      "years_ago": 164000,
+      "date": "c. 164,000 years ago"
+    },
+    {
+      "id": "heated-stone",
+      "title": "Stone tools shaped with heat",
+      "source": "asu",
+      "description": "Heat treatment changes stone for toolmaking.",
+      "topic": "Science & technology",
+      "years_ago": 162000,
+      "date": "c. 162,000 years ago"
+    },
+    {
+      "id": "shell-beads",
+      "title": "Shell beads used as ornaments",
+      "source": "asu",
+      "description": "Beads provide evidence of personal ornamentation.",
+      "topic": "Culture & arts",
+      "years_ago": 110000,
+      "date": "c. 110,000 years ago"
+    },
+    {
+      "id": "farming-communities",
+      "title": "Agricultural communities emerge",
+      "source": "asu",
+      "description": "Farming communities develop; adoption varies between regions.",
+      "topic": "Economy",
+      "years_ago": 12000,
+      "date": "c. 12,000 years ago"
+    },
+    {
+      "id": "early-writing",
+      "title": "Writing develops in Mesopotamia",
+      "source": "getty",
+      "description": "Early written records support administration and accounting.",
+      "topic": "Science & technology",
+      "year": -3400,
+      "date": "c. 3,400 BCE"
+    },
+    {
+      "id": "sargon-empire",
+      "title": "Sargon unites Mesopotamian city-states",
+      "source": "getty",
+      "description": "Akkadian rule joins formerly independent city-states into an empire.",
+      "topic": "Politics & government",
+      "year": -2340,
+      "date": "c. 2,340 BCE"
+    },
+    {
+      "id": "indus-cities",
+      "title": "Indus cities flourish",
+      "source": "indus",
+      "description": "Harappa and Mohenjo Daro grow within an interconnected urban culture.",
+      "topic": "Culture & arts",
+      "year": -2600,
+      "date": "c. 2,600 BCE"
+    },
+    {
+      "id": "caral-city",
+      "title": "Caral develops in the Supe Valley",
+      "source": "caral",
+      "description": "Monumental settlement develops on the coast of present-day Peru.",
+      "topic": "Culture & arts",
+      "year": -3000,
+      "date": "c. 3,000 BCE"
+    },
+    {
+      "id": "china-metalworking",
+      "title": "Metalworking spreads in China",
+      "source": "china",
+      "description": "Metal tools, bells and ornaments become more widespread.",
+      "topic": "Science & technology",
+      "year": -2000,
+      "date": "c. 2,000 BCE"
+    },
+    {
+      "id": "shang-bronzes",
+      "title": "Shang artisans cast ritual bronzes",
+      "source": "china",
+      "description": "Multiple ceramic molds produce elaborate bronze vessels.",
+      "topic": "Culture & arts",
+      "year": -1600,
+      "date": "c. 1,600 BCE"
+    },
+    {
+      "id": "great-zimbabwe",
+      "title": "Great Zimbabwe is established",
+      "source": "zimbabwe",
+      "description": "Shona communities establish the settlement that becomes an important trading center.",
+      "topic": "Culture & arts",
+      "year": 1050,
+      "date": "11th century CE"
+    }
+  ]
+}

@@ -152,7 +152,7 @@ class PipelineTests(unittest.TestCase):
     def test_a_linked_battle_outranks_the_page_tag(self):
         self.load()
         self.assertEqual(self.parent_via("enwiki:1942:1942-06-04:%"), "part of linked article")
-        self.assertEqual(self.reasons("enwiki:1942:1942-06-04:%")["Q362"], "Links to Battle of Midway, which is part of World War II")
+        self.assertEqual(self.reasons("enwiki:1942:1942-06-04:%")["Q362"], "Wikidata lists it as part of World War II")
 
     def test_tag_only_entries_say_so(self):
         self.load()

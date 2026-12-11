@@ -80,16 +80,6 @@ const Calendar = (() => {
     return formatHistoricalYear(historicalFromAstronomical(civilFromDays(days).year));
   }
 
-  function describeRange(startDay, endDay) {
-    const spanYears = (endDay - startDay) / DAYS_PER_YEAR;
-    const start = civilFromDays(startDay);
-    const end = civilFromDays(endDay);
-    if (spanYears > 3) {
-      return `${formatHistoricalYear(historicalFromAstronomical(start.year))} – ${formatHistoricalYear(historicalFromAstronomical(end.year))}`;
-    }
-    return `${describeDay(startDay)} – ${describeDay(endDay)}`;
-  }
-
   const TICK_UNITS = [
     { kind: "day", size: 1 },
     { kind: "day", size: 2 },
@@ -255,6 +245,7 @@ const Calendar = (() => {
   }
 
   return {
+    MONTH_NAMES,
     DAYS_PER_YEAR,
     PRESENT_YEAR,
     daysFromCivil,
@@ -262,7 +253,6 @@ const Calendar = (() => {
     astronomicalFromHistorical,
     describeDay,
     describeYear,
-    describeRange,
     ticks,
     parseJump,
   };

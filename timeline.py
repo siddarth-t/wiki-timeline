@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from wikitimeline import database, derive, importer, server, starter, sync, wikimedia
+from wikitimeline import cache, database, derive, importer, milestones, server, starter, sync, wikimedia
 
 STARTER_YEAR_PAGES = ["44 BC", "1066", "1939", "1940", "1941", "1942", "1943", "1944", "1945", "1969"]
 STARTER_PART_OF = ["Q362"]
@@ -37,10 +37,16 @@ def command_serve(arguments):
             starter.load_starter(connection)
         else:
             print("The database is empty and no starter dataset was found; run the import command first")
+    updated = milestones.load(connection)
+    evicted = cache.prune(connection, arguments.cache_mb * 1024 * 1024) if not arguments.offline else 0
+    if updated or evicted:
+        derive.rebuild_derived(connection)
+    else:
+        derive.ensure_derived(connection)
     connection.close()
     server.serve(
         arguments.database or database.DEFAULT_DATABASE_PATH, arguments.host, arguments.port, arguments.quiet,
-        live_fetching=not arguments.offline,
+        live_fetching=not arguments.offline, cache_bytes=arguments.cache_mb * 1024 * 1024,
     )
 
 
@@ -56,7 +62,11 @@ def command_load_starter(arguments):
 
 def command_import(arguments):
     connection = open_database(arguments)
+    connection.pin_imports = True
     year_titles = importer.parse_year_argument(arguments.years or [])
+    with connection:
+        connection.executemany("DELETE FROM live_cache WHERE table_name = 'sources' AND record_key = ?",
+                               [(f"enwiki:{title}",) for title in year_titles])
     if not (year_titles or arguments.items or arguments.parts_of):
         print("Nothing to import. Pass --years, --items, or --parts-of.")
         return 1
@@ -123,6 +133,8 @@ def command_build_starter(arguments):
         people_min_sitelinks=70,
         max_people=100,
     )
+    milestones.load(connection)
+    derive.rebuild_derived(connection)
     path = starter.export_starter(connection)
     print(f"Starter dataset written to {path} after {client.request_count} requests")
     print_stats(connection)
@@ -162,6 +174,8 @@ def build_parser():
     serve_parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     serve_parser.add_argument("--quiet", action="store_true", help="do not log each request")
     serve_parser.add_argument("--offline", action="store_true", help="only show stored events; do not fetch year pages from Wikipedia as visitors zoom in")
+    serve_parser.add_argument("--cache-mb", type=int, choices=range(1, 1025), metavar="1..1024", default=50,
+                              help="automatic download cache budget in MiB (default: 50; saved imports excluded)")
     serve_parser.set_defaults(handler=command_serve)
 
     starter_parser = commands.add_parser("load-starter", help="load the bundled starter dataset")

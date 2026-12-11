@@ -1,0 +1,142 @@
+import sqlite3
+import unittest
+
+from wikitimeline import database, derive, ranking, server, timescale
+
+
+class RankingTests(unittest.TestCase):
+    def setUp(self):
+        self.connection = sqlite3.connect(":memory:")
+        self.connection.row_factory = sqlite3.Row
+        self.connection.executescript(database.SCHEMA)
+
+    def tearDown(self):
+        self.connection.close()
+
+    def add(self, title, year, score=80, kind="point", topic=None, end=None, source="wikidata:test", description=None):
+        event = {"id": title, "source_key": source, "kind": kind, "title": title,
+                 "start": timescale.HistoricalDate(year, 1, 1, 11), "is_span": end is not None, "description": description}
+        if end is not None:
+            event["end"] = timescale.HistoricalDate(end, 1, 1, 11)
+        row = database.event_row(event, "test")
+        row.update(base_score=score, primary_topic=topic)
+        self.connection.execute(f"INSERT INTO events ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
+        if topic:
+            self.connection.execute("INSERT INTO event_topics VALUES (?, ?, 1)", (title, topic))
+
+    def view(self, first, last, **extra):
+        params = dict(start=timescale.days_from_gregorian(first, 1, 1), end=timescale.days_from_gregorian(last, 1, 1), buckets=1, per=5)
+        params.update(extra)
+        return server.events_in_view(self.connection, {key: [str(value)] for key, value in params.items()})
+
+    def test_deep_time_milestones_survive_modern_popularity(self):
+        self.add("Great Oxygenation Event", -2450000000, 52)
+        self.add("Cambrian explosion", -543000000, 56)
+        self.add("Cretaceous-Paleogene mass extinction", -66000000, 60)
+        for i in range(20):
+            self.add(f"Recent event {i}", 1900+i, 90)
+        result = self.view(-4600000000, 2030)
+        titles = {event["title"] for event in result["points"]}
+        self.assertTrue({"Great Oxygenation Event", "Cambrian explosion", "Cretaceous-Paleogene mass extinction"} <= titles)
+        recent = next(event for event in result["points"] if event["kind"] == "cluster")
+        self.assertEqual(recent["count"], 20)
+        self.assertFalse(any(title.startswith("Recent event") for title in titles))
+        self.assertEqual(result["inView"], 23)
+
+    def test_explicit_filter_preserves_its_subject_at_any_scale(self):
+        self.add("World War II", 1939, kind="span", end=1945, topic="War & conflict")
+        result = self.view(-4600000000, 2030, topic="War & conflict")
+        self.assertEqual([event["title"] for event in result["points"]], ["World War II"])
+
+    def test_historical_zoom_restores_wars_and_excludes_calendar_articles(self):
+        self.add("World War II", 1939, kind="span", end=1945)
+        self.add("1989", 1989, 99, kind="span", end=1989)
+        result = self.view(1900, 2000)
+        self.assertEqual([event["title"] for event in result["spans"]], ["World War II"])
+        self.assertFalse(any(event["title"] == "1989" for event in result["points"]))
+        self.assertFalse(ranking.calendar_container("1984", "publication"))
+
+    def test_visible_scale_not_prefetch_margin_controls_ranking_and_spans(self):
+        self.add("World War II", 1939, kind="span", end=1945)
+        self.add("A speech", 1940, 80, source="enwiki:1940")
+        tight = self.view(1900, 2000)
+        padded = self.view(1700, 2200, count_start=timescale.days_from_gregorian(1900, 1, 1), count_end=timescale.days_from_gregorian(2000, 1, 1))
+        self.assertEqual(tight, padded)
+
+    def test_temporal_spread_prevents_one_dense_patch_taking_every_slot(self):
+        for i in range(10):
+            self.add(f"Popular {i}", 1900+i, 90)
+        self.add("Earlier event", 1100, 30)
+        result = self.view(1000, 2000, per=2)
+        self.assertIn("Earlier event", [event["title"] for event in result["points"]])
+
+    def test_scope_changes_smoothly_and_linked_article_fame_is_discounted(self):
+        args = (80, "point", "A speech", "", 1940, "enwiki:1940")
+        close = ranking.score(*args, 10)
+        wide = ranking.score(*args, 10000)
+        self.assertLess(wide, close)
+        self.assertLess(close, ranking.score(75, "point", "A treaty", "", 1940, "wikidata:test", 10))
+        near = ranking.score(*args, 10001)
+        self.assertLess(abs(near-wide), 0.01)
+        self.assertEqual(ranking.score(*args, 1e9, focused=True), close)
+
+    def test_long_species_ranges_and_personal_awards_do_not_dominate_historical_views(self):
+        species = ranking.score(75, "span", "A fossil species", "extinct species", -23000000, "wikidata:test", 100, duration_years=23000000)
+        war = ranking.score(80, "span", "World War II", "global conflict", 1939, "wikidata:test", 100, duration_years=6)
+        award = ranking.score(65, "award", "A leader receives a medal", "", 1944, "wikidata:test", 10)
+        battle = ranking.score(60, "span", "A battle", "", 1944, "wikidata:test", 10)
+        self.assertGreater(war, species)
+        self.assertGreater(battle, award)
+
+    def test_taxonomic_breadth_controls_overview_eligibility_not_popularity(self):
+        self.add("Beaver", -24_000_000, 95, kind="beginning", topic="Earth & life", description="genus of mammals")
+        self.add("Primate", -55_000_000, 65, kind="beginning", topic="Earth & life", description="order of mammals")
+        self.add("Dodo", -23_030_000, 95, kind="span", end=1662, description="species of extinct bird")
+        wide = self.view(-800_000_000, 2030)
+        self.assertEqual([item["title"] for item in wide["points"]], ["Primate"])
+        self.assertEqual(wide["spans"], [])
+        self.assertEqual(wide["inView"], 3)
+        topic = self.view(-800_000_000, 2030, topic="Earth & life")
+        self.assertEqual([item["title"] for item in topic["points"]], ["Primate"])
+        close = self.view(-30_000_000, -20_000_000)
+        self.assertIn("Beaver", [item["title"] for item in close["points"]])
+        self.assertIn("Dodo", [item["title"] for item in close["spans"]])
+        self.assertEqual(self.view(-4_600_000_000, 2030)["points"], [])
+
+    def test_taxon_eligibility_uses_visible_range_not_fetch_padding(self):
+        self.add("Beaver", -24_000_000, description="genus of mammals")
+        tight = self.view(-30_000_000, -20_000_000)
+        padded = self.view(-800_000_000, 2030,
+                           count_start=timescale.days_from_gregorian(-30_000_000, 1, 1),
+                           count_end=timescale.days_from_gregorian(-20_000_000, 1, 1))
+        self.assertEqual(tight, padded)
+        self.assertEqual(len(tight["points"]), 1)
+
+    def test_taxon_scope_does_not_hide_discoveries_or_curated_milestones(self):
+        self.assertTrue(ranking.visible_at_scale("discovery", "species of bird", -24_000_000, "wikidata:Q1", 1e9))
+        self.assertTrue(ranking.visible_at_scale("milestone", "genus of humans", -2_800_000, "milestone:homo", 1e9))
+        self.assertTrue(ranking.visible_at_scale("beginning", "genus of mammals", -24_000_000, "wikidata:Q1", 1e9, True))
+        self.assertIsNone(ranking.taxon_scope("beginning", "clade of reptiles", -233_000_000, "wikidata:Q1"))
+        genus = ranking.score(70, "beginning", "Example", "genus of mammals", -24_000_000, "wikidata:Q1", 60e6)
+        order = ranking.score(70, "beginning", "Example", "order of mammals", -55_000_000, "wikidata:Q2", 60e6)
+        self.assertLess(genus, order)
+
+    def test_taxon_classification_includes_extinct_taxa(self):
+        self.add("Beaver", -24_000_000, kind="beginning")
+        database.upsert_entity(self.connection, {"qid": "Q1", "label": "Beaver", "classes": ["Q16521"]})
+        database.store_class_labels(self.connection, {"Q16521": "taxon"})
+        self.connection.execute("UPDATE events SET subject_qid = 'Q1'")
+        derive.rebuild_derived(self.connection, lambda _: None)
+        self.assertEqual(self.connection.execute("SELECT primary_topic FROM events").fetchone()[0], "Earth & life")
+        database.store_class_labels(self.connection, {"Q16521": "extinct taxon"})
+        derive.rebuild_derived(self.connection, lambda _: None)
+        self.assertEqual(self.connection.execute("SELECT primary_topic FROM events").fetchone()[0], "Earth & life")
+
+    def test_recent_cluster_respects_visible_bounds(self):
+        self.add("A recent event", 1940)
+        result = self.view(-1_000_000_000, 2030, count_start=timescale.days_from_gregorian(-1_000_000_000, 1, 1), count_end=timescale.days_from_gregorian(-10_000_000, 1, 1))
+        self.assertEqual(result["points"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

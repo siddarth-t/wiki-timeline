@@ -2,11 +2,11 @@ import gzip
 import json
 from pathlib import Path
 
-from . import database, derive
+from . import database, derive, milestones
 
 STARTER_PATH = Path(__file__).resolve().parent.parent / "data" / "starter.json.gz"
 EXPORTED_TABLES = ["events", "event_links", "entities", "class_labels", "wiki_titles", "sources", "settings"]
-CLEARED_TABLES = EXPORTED_TABLES + ["event_people", "event_topics", "event_parents", "source_documents", "sync_runs", "sync_queue"]
+CLEARED_TABLES = EXPORTED_TABLES + ["event_people", "event_topics", "event_parents", "source_documents", "sync_runs", "sync_queue", "live_cache"]
 
 
 def export_starter(connection, path=STARTER_PATH):
@@ -36,6 +36,7 @@ def load_starter(connection, path=STARTER_PATH, log=print):
             )
         database.set_setting(connection, "starter_snapshot", payload["created_at"])
     log(f"Loaded starter dataset created {payload['created_at']}")
+    milestones.load(connection, log)
     derive.rebuild_derived(connection, log)
 
 

@@ -1,8 +1,8 @@
 # WikiTimeline
 
-WikiTimeline is a single, prepopulated timeline of history that you can explore straight away. You can zoom from the Big Bang down to a single day, drag to pan, jump to any date, and filter by topic, person, period, or a larger event such as World War II. Nobody has to build a timeline or write a query.
+WikiTimeline displays historical events from Wikidata and English Wikipedia year pages. It supports zooming from the Big Bang to a single day, panning, date search, and filters for topics, people, periods, and larger events.
 
-The data comes from Wikidata and from the Events sections of English Wikipedia year pages. Everything is processed with ordinary rule-based code and served by a small Python web server. When someone zooms into a period the site has not seen yet, the server fetches it from Wikipedia on the spot and keeps it in a SQLite cache, so no upfront import is needed. It needs no paid services, API keys, or third-party packages.
+A small catalog of sourced milestones fills gaps in cosmic history, evolution, early technology and civilizations. Events from Wikimedia are extracted with rule-based code, stored in SQLite, and served by Python. The app uses only the Python standard library and plain HTML, CSS, and JavaScript. It needs no API keys or paid services. As visitors zoom in, the server fetches missing year pages in the background and caches them.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ On Windows, `py` launches Python. On macOS and Linux, use `python3` in place of 
 
 ## Run the app
 
-```bash
+```text
 py timeline.py serve
 ```
 
@@ -22,50 +22,72 @@ Then open http://127.0.0.1:8000/ in your browser.
 
 The first time the app starts, it loads the bundled starter dataset (`data/starter.json.gz`) into `data/wikitimeline.db`. You can also load or reset it on its own:
 
-```bash
+```text
 py timeline.py load-starter --replace
 ```
 
 ### Using the timeline
 
 - **Step through periods**: the title above the timeline names the period you are in (Human history, 20th century, 1940s, 1942, June 1942…). The ◀ ▶ buttons, or the left and right arrow keys, go to the previous or next one. The breadcrumbs above the title go back out to any larger period.
-- **Zoom one level at a time**: the zoom buttons are named after the level they go to (for example "− Decade" and "+ Month"). The up and down arrow keys do the same. The row of smaller periods under the title shows how many events each holds; click one to go into it.
-- **List**: the panel beside the timeline lists the events in view in date order, grouped by the next smaller period. Click one to open it; hover to find it on the timeline. The List button shows or hides it.
+- **Zoom one level at a time**: the zoom buttons are named after the level they go to (for example "− Decade" and "+ Month"). The up and down arrow keys do the same. The row of smaller periods under the title counts events starting in each period; click one to go into it.
+- **Event list**: the panel beside the timeline lists the events in view in date order, grouped by the next smaller period. Click one to open it; hover to find it on the timeline. The Events button shows or hides it. Selecting an event opens its details in the same space.
 - **Pan and zoom freely**: drag the timeline, or scroll or pinch over it. Zooming keeps the point under the pointer fixed. Shift with the left and right arrow keys pans a little.
 - **Search** (press `/` to focus it): type a year or date to go there, for example `1942`, `4 June 1942`, `1942-06-04`, `44 BCE`, `66 million years ago`, or `13.8 billion years ago`. The same box finds larger events (World War II, Pacific War…), people, topics and periods to filter by. Filters combine, and choosing a larger event or a period also zooms to it.
-- **Overview**: the strip under the timeline shows how many events fall in a wider stretch of time around the view, with the current view highlighted. Click it or drag the highlighted window to move.
+- **Overview**: the strip under the timeline counts event start dates across a wider stretch of time around the view, with the current view highlighted. Drag the middle of the highlighted window to pan; drag either edge handle to resize the visible range while keeping the opposite edge fixed. Clicking elsewhere recenters it. The arrow keys pan when the strip is focused and resize when a handle is focused.
 - **Details**: click an event to see its date or range, description, people, topics, the larger events it belongs to (and why), and links to its sources. Links in the details panel apply filters.
-- The era buttons switch between the whole universe, Earth's history, human history, and World War II.
+- The Explore sidebar switches between the universe, Earth's history, human history, and World War II. Topic buttons filter the current view. On small screens, open the sidebar with the menu button.
+- Use the header buttons to switch between light and dark themes or open the navigation help. Sources & data in the footer shows attribution and sync information.
 - The current view and filters are kept in the address bar, so a link reopens the same view.
+
+### Organizing by periods
+
+The **Organize by** control switches between calendar sections, geological time, archaeology, historical eras, dynasties, and civilizations or empires. Switching modes or regions preserves the current view and event filters. Region selections affect navigation labels only; they do not geographically filter events. Selections are stored in the shareable URL.
+
+Named periods appear above the event area. Overlapping periods occupy separate rows, including overlaps within one region. Click a section or use **Go to a period** to zoom to it. Geological navigation has parent breadcrumbs and selectable eon, era, period, and epoch levels. Calendar navigation remains available where the catalog has no matching sections. Recognized period records are omitted from event markers in named-period modes; event counts still include those database records.
+
+The bundled catalog is a selected set of chronologies, not exhaustive coverage of every region or scholarly interpretation. Its boundaries are approximate, and sources sometimes use different dates for similarly named periods. Sources:
+
+- Geological names and numerical boundaries: [International Commission on Stratigraphy, chart 2026/06](https://stratigraphy.org/chart/), © ICS, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Numerical uncertainties and stage-level subdivisions are omitted. Geological Ma boundaries are mapped to day numbers relative to 1950; the present-day boundary follows the current year.
+- England: [Historic England's full archaeological and cultural period lists](https://historicengland.org.uk/listing/the-list/historic-periods). The detailed list is used where introductory ranges differ.
+- China and Japan: The Metropolitan Museum of Art's [China chronology](https://www.metmuseum.org/it/toah/hd/chem/hd_chem.htm), [Japan chronology](https://www.metmuseum.org/es/toah/hd/jaru/hd_jaru.htm), and [Neolithic China](https://www.metmuseum.org/de/essays/neolithic-period-in-china). Dates follow these named sources, including their conventions for dynastic transitions; Japan's catalog currently stops at Showa.
+- Western and central European archaeology: [The Met's regional chronology](https://www.metmuseum.org/toah/ht/04/euw.html).
+- Selected European eras and civilizations/empires: the project's existing Wikidata records (CC0), with item links retained in the period catalog.
+
+The catalog and its overlap rules live in `web/periods.js`; adding a period requires a source, region, and date bounds. It does not modify imported events or the starter database.
+
+Biological origin and range markers also depend on taxonomic breadth. When the stored Wikidata description identifies a rank, species and genera recede at closer zoom levels than orders, classes or domains. Very wide views omit narrow taxa even if there is spare screen space; zooming in restores them. Topic filters retain this rule, while explicit subject filters bypass it. These are display heuristics, not scientific measures of importance; unranked clades are not assigned an invented rank. Taxon records remain in counts, overview density and event details.
+
+### Core milestones
+
+`data/milestones.json` adds 32 brief, sourced milestones, about 11 KB in total. It loads automatically into new and existing databases. Sources include NASA, the Natural History Museum, ASU's Institute of Human Origins, the US National Park Service, Getty, the Metropolitan Museum of Art and UNESCO; each entry links to its source in the details panel. Descriptions are original summaries, not copied articles or Wikidata text. Approximate dates are labeled accordingly; ages are positioned relative to 1950. These are selected reference points, not claims that gradual developments occurred in a single year. Known matching Wikidata point records are merged conservatively by explicit title aliases and compatible dates.
 
 ### Fetching as you zoom
 
 When the view covers 400 years or less, the server checks which decades in view have no stored year pages and fetches them in the background, starting with the up to six decades nearest the centre of the view. While that runs, the status line shows "fetching N decades from Wikipedia…" and the page refreshes itself every few seconds.
 
-Each decade is fetched in two passes:
+The server first downloads missing year pages in batches of up to ten, parses them, and makes their entries available. It then resolves their article links to Wikidata items and derives people, parent relationships, topics, and rankings. Up to 12 linked non-human items per decade with start or end dates and at least 20 Wikipedia language editions are imported for additional events. This is not restricted to wars and battles.
 
-1. All ten year pages are downloaded in one request, parsed, and shown, usually within about 15 seconds.
-2. The articles those entries link to are resolved to Wikidata items. This adds people, larger events and ranking. Wars and battles linked from the decade with spans covering 20 or more Wikipedias (up to 12 per decade) are then imported from Wikidata, so they appear as spans. At the anonymous request rate this pass took about five minutes per decade in testing. With `WIKITIMELINE_USER_AGENT` set, requests are spaced 0.35 seconds apart instead of 6.5, so it should be much faster.
+Downloads are prioritized between stages. A running linking stage finishes before another job starts, so new views can still wait. Stored pages marked as unlinked are reused after an interruption.
 
-Downloading a decade you are looking at always goes ahead of linking work for decades viewed earlier, and linking runs in short steps, so a new decade appears within seconds even while older ones are still being linked. Everything fetched is stored, so each decade is downloaded once and is instant afterwards for every visitor. A decade that fails, for example because Wikimedia is unreachable, is retried after 10 minutes. A decade whose second pass was interrupted, for example by a restart, is fetched again the next time someone views it.
+Completed decades use cached data on later visits. Automatic downloads have a 50 MiB retained-payload budget, adjustable with `serve --cache-mb 25`. Older automatically fetched sources and unused metadata are evicted and can be fetched again. The bundled foundation, existing databases and deliberate CLI imports are protected; importing an already cached year pins it. The budget includes source text and metadata estimates, but excludes SQLite indexes, free pages and saved imports. In-progress batches may temporarily exceed it; SQLite reuses freed space rather than shrinking the file on each eviction. Exporting a starter snapshot intentionally includes all retained content as permanent data. A failed decade becomes eligible for retry after ten minutes when requested again. Fetching time depends on the amount of linking work and Wikimedia responses.
 
-Wider views use only what is already stored: the starter dataset plus every decade fetched so far. Wikidata is not searched live by date, because date-range queries on the Wikidata Query Service took 30 to 60 seconds or timed out when tested.
+Wider views use the starter dataset and previously imported or fetched events. Wikidata is not searched live by date; earlier date-range query tests took 30 to 60 seconds or timed out.
 
 To serve only what is stored:
 
-```bash
+```text
 py timeline.py serve --offline
 ```
 
 ## Import more events
 
-Importing is optional, because the site fetches year pages as people zoom in. Use it to fill periods ahead of time, or to add Wikidata items that no year page links to. Every import is repeatable. Running the same import twice updates the existing records and never duplicates them.
+Use imports to fill periods ahead of time or add Wikidata items that year pages do not link to. Imports replace records by event ID. Already recorded year pages are skipped unless `--refresh` is passed; use `sync` to check active sources for edits.
 
-```bash
+```text
 py timeline.py import --years 1914..1918 --parts-of Q361
 ```
 
-That imports the English Wikipedia year pages for 1914 to 1918, plus every Wikidata item that is part of World War I (`Q361`) and has at least 8 Wikipedia language editions.
+This imports the English Wikipedia year pages for 1914 to 1918, World War I (`Q361`), and items linked as its parts up to three levels deep with at least 8 Wikimedia sitelinks. This query counts sitelinks across Wikimedia projects, not only Wikipedia editions.
 
 Options:
 
@@ -74,53 +96,65 @@ Options:
 | `--years 1914..1918 1066 "44 BC" "AD 79"` | Wikipedia year pages to parse. Ranges use `..`. |
 | `--items Q8676 Q6534` | Individual Wikidata items to import (for example American Civil War, French Revolution). |
 | `--parts-of Q361` | Import every item that is part of this event, up to three levels deep. |
-| `--min-part-sitelinks 8` | Minimum number of Wikipedia editions for items found by `--parts-of`. |
+| `--min-part-sitelinks 8` | Minimum total Wikimedia sitelinks for items found by `--parts-of`. |
+| `--refresh` | Fetch year pages again, including pages already recorded as missing or redirected. |
 | `--people-min-sitelinks 70` / `--max-people 100` | After importing, also import birth, death, office and award events for the most widely covered people linked from the new events. Use `--max-people 0` to skip this. |
 
 Find a Wikidata ID by opening the item on wikidata.org. It is the `Q` number in the address.
 
 To see what the database contains:
 
-```bash
+```text
 py timeline.py stats
 ```
 
-### Being polite to Wikimedia
+### Wikimedia requests
 
-Wikimedia rate-limits API clients. Requests without contact information in the User-Agent are limited to about 10 per minute, so by default the importer waits 6.5 seconds between requests. A large import can take a while, and that is expected.
+The client spaces requests 6.5 seconds apart by default. Setting `WIKITIMELINE_USER_AGENT` changes that interval to 0.35 seconds. Use a contact URL or email address that identifies your installation; a custom User-Agent does not guarantee a particular server quota or import speed.
 
-If you are comfortable identifying yourself to Wikimedia, set a User-Agent that includes a contact URL or email address. The importer then uses the higher limit for identified clients and runs about 20 times faster:
+In PowerShell:
 
-```bash
-set WIKITIMELINE_USER_AGENT=WikiTimeline/0.1 (https://example.org/your-page; you@example.org)
+```powershell
+$env:WIKITIMELINE_USER_AGENT = 'WikiTimeline/0.1 (https://example.org/your-page)'
 ```
 
-(Use `export` in place of `set` on macOS or Linux.) When a server answers 429 or 503, the importer waits for the time given in its `Retry-After` header before retrying.
+In a POSIX shell:
 
-If Python cannot verify Wikimedia's TLS certificate chain (some Windows machines are missing the newer Let's Encrypt roots), the client automatically switches to the system `curl`, which validates the certificate with the operating system's own certificate store. Verification is never turned off.
+```sh
+export WIKITIMELINE_USER_AGENT='WikiTimeline/0.1 (https://example.org/your-page)'
+```
+
+Transient failures are retried up to five attempts. The urllib client honors numeric `Retry-After` values; the curl fallback does not read that header. Without a supplied delay, HTTP 429 waits 65 seconds and other transient failures use exponential backoff capped at 60 seconds.
+
+If Python cannot verify a TLS certificate, the client falls back to the system `curl` with certificate verification enabled. Its certificate store depends on the installed curl build.
+
+### Maintenance commands
+
+- `py timeline.py --database path/to/events.db stats` selects a database. Place the global `--database` option before the command.
+- `py timeline.py rebuild` recomputes derived relationships, topics, scores, and duplicate merges from stored data without fetching sources.
+- `py timeline.py reprocess` parses stored documents for active sources again. It can fetch missing linked metadata; it does not restore raw documents omitted from the starter dataset.
+- `py timeline.py export-starter` writes the current database to `data/starter.json.gz`, replacing that file. Raw source documents and sync state are excluded.
+
+Use `py timeline.py --help` or `py timeline.py <command> --help` for the available options.
 
 ## Keep it up to date
 
-```bash
+```text
 py timeline.py sync
 ```
 
 The sync:
 
-1. Compares the stored revision ID of every tracked Wikipedia year page and Wikidata item with its current revision (50 per request).
+1. Checks active Wikipedia year pages, active imported Wikidata items, and linked-item metadata for revision changes, in batches of up to 50.
 2. Queues only the sources that changed, were deleted, or were redirected or merged.
 3. Re-fetches and reprocesses each changed source. Events that disappeared from the source are deleted, and new ones are added under their stable IDs.
 4. Refreshes metadata for linked items whose Wikidata entry changed, then recomputes rankings, topics, people, parent events and duplicate merges.
 
-Progress is saved to the database after every batch. If a sync is interrupted (Ctrl+C, network loss, a closed laptop), the next `sync` resumes the unfinished run where it stopped. The app footer shows the time of the last successful sync.
+Progress is saved after each check batch and completed queue item. A later `sync` resumes an interrupted run. Its check offset is applied to a newly assembled source list, so changing the tracked sources between runs can affect what gets checked. Sources & data in the app footer shows the last successful sync.
 
 ### Scheduling the sync
 
-On Windows, run this once from the project folder to sync every night at 03:00:
-
-```bash
-schtasks /Create /SC DAILY /ST 03:00 /TN "WikiTimeline sync" /TR "cmd /c cd /d \"%CD%\" && py timeline.py sync >> data\sync.log 2>&1"
-```
+On Windows, create a daily 03:00 task in Task Scheduler. Set the program to your Python executable, the arguments to `timeline.py sync`, and **Start in** to the absolute project directory.
 
 On macOS or Linux, add a line like this with `crontab -e`:
 
@@ -132,9 +166,9 @@ The app can keep running while a sync is in progress. It reads the database in r
 
 ## Deploy as a website
 
-WikiTimeline is a single Python process that serves both the page and its JSON API from one SQLite file, so any host that can run a Python or Docker web service can run it. (A static host such as GitHub Pages cannot, because every pan and zoom queries the database.)
+Deploy as a Python or Docker web service with persistent storage for SQLite. Static hosting such as GitHub Pages cannot run the database-backed API.
 
-The server reads its settings from environment variables, as most hosts expect:
+Server settings:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -145,9 +179,9 @@ The server reads its settings from environment variables, as most hosts expect:
 
 On first start, if the database is empty, the server loads the bundled starter dataset, so a fresh deploy shows a populated timeline immediately.
 
-### With Docker (Render, Fly.io, Railway, a VPS…)
+### With Docker
 
-```bash
+```text
 docker build -t wikitimeline .
 docker run -p 8000:8000 -v wikitimeline-data:/data wikitimeline
 ```
@@ -156,17 +190,17 @@ The `/data` volume keeps the database, including synced updates and extra import
 
 Run imports and syncs against the same volume, for example nightly through your host's cron or scheduled-job feature:
 
-```bash
+```text
 docker run --rm -v wikitimeline-data:/data wikitimeline python timeline.py sync
 ```
 
 ### Without Docker
 
-```bash
+```text
 py timeline.py serve --host 0.0.0.0 --port 8000 --quiet
 ```
 
-Put it behind your host's HTTPS proxy (most platforms provide one). The server already sends gzip-compressed, briefly cacheable API responses (60 seconds), static files that revalidate with ETags so a redeploy shows up immediately, a strict Content Security Policy and other security headers, and answers health checks at `/healthz`. The page uses relative URLs, so it also works when served under a subpath.
+Put it behind your host's HTTPS proxy (most platforms provide one). The server already sends gzip-compressed, briefly cacheable API responses (60 seconds), static files that revalidate with ETags so a redeploy shows up immediately, a strict Content Security Policy and other security headers, and answers health checks at `/healthz`. The page uses relative URLs. To host it beneath a URL prefix, configure the proxy to strip that prefix before forwarding static-file and API requests.
 
 The database is opened read-only for every web request, so the site keeps serving while a sync or import writes to it.
 
@@ -178,21 +212,21 @@ The bundled starter dataset was built with `py timeline.py build-starter --force
 - **1,951 entries from 10 English Wikipedia year pages:** 44 BC, 1066, 1939, 1940, 1941, 1942, 1943, 1944, 1945 and 1969. Six entries were skipped because their dates could not be resolved with confidence.
 - **About 3,200 events from 878 Wikidata items:**
   - 74 hand-picked anchors across all of time: the Big Bang, recombination, the formation of Earth and the Moon, the geologic eons, eras and periods, mass extinctions, the Neolithic Revolution, the Bronze and Iron Ages, ancient empires and dynasties, the Middle Ages and Renaissance, major wars and revolutions, the Moon landing, the fall of the Berlin Wall, September 11 and COVID-19.
-  - 704 items that are part of World War II (battles, campaigns, operations and theatres covered by at least 8 Wikipedias).
+  - 704 items that are part of World War II (battles, campaigns, operations and theatres selected with a minimum of 8 Wikimedia sitelinks).
   - The 100 most widely covered people linked from those events, with their births, deaths, offices, marriages and awards.
 - Topics range from War & conflict (about 1,950 events), Lives (about 1,400) and Politics & government (about 1,300) to Culture & arts, Empires & eras, Science & technology, Disasters & disease, Economy, Religion, Space & astronomy, Earth & life, and Sports.
 
 The densest period is 1939–1945. Zooming into any month there reveals many more events than the overview shows.
 
-The bundled starter stays deliberately small so a fresh deploy starts quickly, and the rest is fetched as people zoom in. To fill every English year page with an Events section ahead of time (about 2,800 pages, 800 BC to 2025), run the command below. It takes roughly a day at the anonymous request rate (an hour or two with an identified User-Agent). It can be stopped and restarted at any time, because pages that are already imported are skipped.
+To import year pages from 800 BC through 2025 ahead of time, run the command below. Coverage is uneven, and some titles redirect or lack a usable Events section. Recorded pages are skipped on subsequent runs unless `--refresh` is passed. Import duration depends on network responses, request pacing, and linked metadata; an interruption during linking may require a refresh.
 
-```bash
+```text
 py timeline.py import --years 800BC..2025 --max-people 300
 ```
 
 To rebuild the starter dataset from live data (this replaces your local database):
 
-```bash
+```text
 py timeline.py build-starter --force
 ```
 
@@ -210,7 +244,7 @@ Wikidata items ───────► rule-based statement mapper ─┘      
 
 | File | Role |
 | --- | --- |
-| `timeline.py` | Command line: `serve`, `import`, `sync`, `stats`, `load-starter`, `build-starter`, `export-starter`, `rebuild` |
+| `timeline.py` | Command line: `serve`, `import`, `sync`, `stats`, `load-starter`, `build-starter`, `export-starter`, `rebuild`, `reprocess` |
 | `wikitimeline/wikimedia.py` | HTTP client for the Wikidata API, the Wikipedia API and the Wikidata Query Service, with pacing and retries |
 | `wikitimeline/wikidata_events.py` | Rules that turn Wikidata statements into events |
 | `wikitimeline/yearpages.py` and `wikitext.py` | Parser for the Events sections of Wikipedia year pages |
@@ -230,7 +264,7 @@ Every date is stored as an integer **day number**: days since 1 January 1970 on 
 
 Alongside the day numbers, each event keeps the original year, month, day, **precision** and **calendar**. The interface displays a date at the precision it was recorded with: `1942`, `June 1942`, `4 June 1942`, `17th century`, `10th millennium BCE`, or `66 million years ago`. Wikidata dates recorded in the Julian calendar are converted with the Julian calendar and labelled as such. BCE years follow the historical convention with no year zero.
 
-A date with coarse precision covers a window. For example, a year-precision date covers the whole year, so an event recorded only as `1942` overlaps any view inside 1942.
+Coarse dates are stored as windows: a year-precision date covers the whole year. Overlap counts include that window, but point selection uses its start day, so an entry recorded only as `1942` can be counted without appearing in a view confined to June 1942.
 
 ### Interpreting Wikidata
 
@@ -251,7 +285,7 @@ Each rule depends on the property and the statement it belongs to:
 
 Preferred-rank values win over normal-rank values, and deprecated values are ignored. Dates attached to references or other qualifiers (for example "retrieved" dates) are never turned into events.
 
-Relationships also come from Wikidata: **part of** (P361) and **conflict** (P607) give the larger events an event belongs to (followed transitively), **participant** (P710) and **participant in** (P1344) link people to events, and **instance of** (P31) drives the topic rules.
+Relationships come from Wikidata properties: **part of** (P361) and **conflict** (P607) form the parent graph; **participant** (P710) and **participant in** (P1344) link people; and **instance of** (P31) supplies topic classifications. The parent graph does not distinguish P361 from P607, so these relationships can include items that are not events.
 
 ### Interpreting Wikipedia year pages
 
@@ -262,15 +296,16 @@ Only the level-2 `Events` section is read. For each bullet:
 - Nested bullets inherit the date of their parent bullet.
 - An entry with no date and no month heading (for example under "Date unknown" or "By place") gets year precision.
 - Entries are **skipped** when the date cannot be resolved with confidence: the entry date contradicts the month heading, the day does not exist (June 31), or the date is followed by something other than a separator (such as a list of several dates).
-- The text, every linked article, the section, the page revision and a link back to the page are kept. On pages that declare the convention, the `WWII:` prefix links the entry to World War II.
+- The text, up to ten non-date article links, the section, the page revision and a link back to the page are kept. On pages that declare the convention, the `WWII:` prefix links the entry to World War II.
 - Years before 1583 are interpreted in the Julian calendar, as Wikipedia does for those pages.
 
 ### Stable IDs and duplicates
 
 - A Wikidata event's ID is the item plus the role (`wikidata:Q362:span`). A qualifier event uses the statement's own GUID plus the qualifier (`wikidata:Q8016$…:P580`), so one item can produce many events with stable IDs.
-- A year-page entry's ID is the page, its date, its first linked article and an occurrence number (`enwiki:1942:1942-06-04:battle-of-midway:1`). Rewording an entry keeps its ID. An article URL alone is never used as an event ID.
-- Re-imports update rows in place by ID, and entries that disappeared from the source are deleted.
-- A year-page entry is merged into a Wikidata event only when it links that event's article **and** both dates are known to the day **and** they match exactly (both start and end for ranges). Anything less certain stays a separate event. A merged entry's text is still shown in the details panel under "Also described".
+- A year-page entry's ID is the page, its date, its first linked article and an occurrence number (`enwiki:1942:1942-06-04:battle-of-midway:1`). Without a linked article, the anchor comes from the first six words. IDs can change when the date, first link, fallback text, or occurrence order changes. An article URL alone is not an event ID.
+- When a source is fetched and processed again, rows are replaced by ID and entries missing from that source are deleted.
+- Equivalent Wikidata statements with matching subjects, event kinds, linked objects, calendars, and exact day bounds share one canonical event. Significant-event references can merge into the referenced event; an explicitly matching birth or death can merge into the person’s lifecycle event. Other people’s deaths, funerals, different offices, conflicting dates, and coarse dates remain separate. Original records and source attribution stay available in “Also described”; old event links resolve to the canonical record. Existing databases refresh derived data once on the next server start.
+- A year-page entry can merge into a Wikidata event when it links that item's article and both start dates match at day precision. A Wikipedia range also requires a matching Wikidata range endpoint. A single-day entry does not check the candidate's endpoint, so it can merge into a longer span. Its text remains in the details panel under "Also described".
 
 ### Ranking: what is shown at each zoom level
 
@@ -281,17 +316,27 @@ Each event gets a deterministic base score:
 
 When a filter is active, a context bonus is added before choosing what to show:
 
-- Larger event: +40 for the event itself, +12 for direct parts, +8 for parts of parts, +4 deeper.
+- Larger event: +40 for the event itself, +12 for direct parts, +8 for parts of parts, +4 deeper. Relationships supported only by a year-page prefix receive −8 instead.
 - Person: +14 if they are the subject, +8 if a participant, +2 if they are only linked from the text.
 - Topic: +6 if it is the event's primary topic.
 
-For each view, the server asks SQLite for events overlapping the visible interval (plus a margin for smooth panning), **after** applying the filters. It splits the interval into equal time buckets (about one per 115 pixels) and returns the top 5 events in each bucket using a window function, plus the highest-ranked spans that overlap the view. This spreads labels across the whole visible period, so one busy decade cannot crowd out the rest.
+The query adjusts that base score to the **visible** time scale, independently of the extra area fetched for panning. This is a display heuristic, not an objective measure of importance:
 
-The browser then places labels greedily: first the best event in each bucket, then everything else by score, into the first free lane. Events that do not fit appear as small marks on the axis and become labels as you zoom in. Spans narrower than about 1% of the view are treated as points. Spans wider than that are drawn as bars and stay visible when you zoom into the middle of them, so a war remains visible while you look at a single year inside it.
+- Wikipedia year entries receive 65% of their base score so a link to a widely covered article does not outweigh the whole event. Their preferred display range is 100 years; personal milestones use 1–30 years depending on kind, and other historical events use 10,000 years.
+- Older events use a wider range based on their age. Recognized planetary and biosphere milestones receive a broad-scale bonus; individual fossil species and genera use a narrower range. Short events such as mass extinctions do not need long durations to qualify.
+- Beyond that preferred range, scores decline smoothly by 22 points per factor of ten in the visible span. Spans much longer than the visible window also lose priority, so ancient species ranges do not dominate modern history. An explicit topic, person, parent, or period filter bypasses these scale penalties.
+- At unfiltered spans of five million years or more, records starting within the last 100,000 years share a **Recent history** zoom target. This includes recent natural events, not just human activity. The grouping does not delete or modify any records.
+- Calendar-year and century articles are omitted from event candidates. Counts still describe stored records.
+
+After applying filters, the server selects points by start day and longer spans by overlap. The browser requests a margin for panning and five point candidates per bucket, targeting about one bucket per 115 pixels. Bucket widths snap to powers of two days on an absolute grid. Each bucket prioritizes the best candidate from each of four subdivisions before taking additional candidates by score, giving different dates a chance to appear. Up to 60 longer spans are returned separately. Spans shorter than 1.2% of the visible interval become point markers.
+
+The browser groups highlights within 12 pixels into clickable zoom targets (except at spans of 14 days or less). It places labels in priority order, reusing their previous lanes where possible. Markers without room appear on the axis. Labels rise from the axis on arrival and retract on departure. Layout changes glide between positions with attached stems; timeline coordinates follow panning and zooming directly. Reduced-motion settings skip these animations.
 
 ### Topics
 
 Topics come from fixed keyword rules applied to the English labels of each item's "instance of" classes (for example a class label containing "battle" means War & conflict). Year-page entries take topics from their linked, non-place articles. Births, deaths, marriages and awards are grouped under Lives.
+
+The **Go to a period…** button opens a searchable panel with date ranges, grouped by geological level or region. It respects the current organization and region selections.
 
 ## Attribution and licenses
 
@@ -301,21 +346,27 @@ Topics come from fixed keyword rules applied to the English labels of each item'
 
 ## Tests
 
-```bash
+```text
 py -m unittest discover -s tests -t .
+```
+
+The browser navigation tests use Node.js (development only, no packages):
+
+```text
+node --test tests/test_navigation.cjs
 ```
 
 ## Limitations
 
 - **Zoomed-out views show only what is stored.** Decades are fetched only once a view of 400 years or less reaches them, so a wide view stays sparse in periods nobody has zoomed into yet. Years before about 500 BC mostly redirect to decade pages, which are not parsed, so live fetching adds little there.
-- **The first visit to a decade is slow without an identified User-Agent.** Entries appear in about 15 seconds, but linking and ranking take a few minutes at the anonymous rate of 10 requests a minute. Set `WIKITIMELINE_USER_AGENT` on a public site.
+- **Uncached decades take time to fetch.** Entries appear before linking finishes, and subsequent linking can take several minutes. Request pacing and Wikimedia response times affect both stages.
 - **Rule-based parsing is conservative.** Entries in unusual formats (several dates in one bullet, "circa" dates at the start, year pages that redirect to a decade page) are skipped or kept at month or year precision rather than guessed. Each import prints how many entries it skipped.
-- **Relationships from links are approximate.** A year-page entry counts as part of a larger event when it links that event's article and its date falls inside the event's dates, or when the page marks it with the `WWII:` prefix. An entry that only mentions a battle in passing can therefore appear under that battle. People linked from an entry are labelled "linked", not "participant".
-- **Duplicate merging is strict.** Only exact same-day matches with a shared article are merged. A Wikipedia entry and a Wikidata event that differ by a day, or describe the same thing without linking it, both appear.
+- **Relationships from links are approximate.** A dated parent may match with up to 366 days of slack on either side. Page prefixes can also supply relationships. An article mentioned in passing can therefore become a parent. People linked from entry text are labelled "linked", not "participant".
+- **Duplicate matching depends on article links and dates.** Entries with different start dates or no shared item remain separate. Single-day entries can merge with longer spans sharing their start date, as described above.
 - **Topics are keyword rules** over English class labels, so some events get no topic or an imperfect one.
 - **Only English** labels, descriptions and year pages are used.
 - **Years before 1583 on year pages are read as Julian** dates, matching Wikipedia's convention. A page that uses Gregorian dates for those years would be off by a few days.
-- **Sync time grows with the data.** Each sync checks every tracked page and item (50 per request). At the anonymous rate of 10 requests a minute, a large database takes a long time to check. Set `WIKITIMELINE_USER_AGENT` to speed it up.
+- **Sync time grows with the data.** Revision checks and changed-source processing share the client's request pacing. Linked metadata also adds to the number of checks.
 - **The starter file has no raw source documents** (to stay small), so `reprocess` only covers sources imported or synced locally. `sync` refetches anything that changed.
 - **The web server is Python's built-in threaded server.** It suits a personal or modest public site. For heavy traffic, put a caching proxy or CDN in front of it (API responses are already marked cacheable for 60 seconds).
 - **Not yet tested on a real touch device.** Two-finger pinch is implemented with pointer events but was checked only in a desktop browser.

@@ -1,6 +1,6 @@
 import re
 import urllib.parse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import timescale
 from .timescale import HistoricalDate
@@ -50,7 +50,6 @@ class YearPageEntry:
     page_title: str
     start: HistoricalDate
     end: HistoricalDate | None
-    wikitext: str
     text: str
     title: str
     links: list
@@ -58,8 +57,6 @@ class YearPageEntry:
     month_heading: str | None
     world_war_two: bool
     entry_id: str = ""
-    anchor: str = ""
-    extras: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -284,7 +281,6 @@ def parse_year_page(page_title, wikitext):
             page_title=page_title,
             start=start,
             end=end,
-            wikitext=content,
             text=text,
             title=make_title(text),
             links=links,
@@ -302,7 +298,6 @@ def assign_entry_ids(entries):
         anchor = slugify(entry.links[0]) if entry.links else slugify(" ".join(entry.text.split()[:6]))
         key = (timescale.date_key(entry.start), anchor)
         occurrences[key] = occurrences.get(key, 0) + 1
-        entry.anchor = anchor
         entry.entry_id = f"enwiki:{entry.page_title}:{key[0]}:{anchor}:{occurrences[key]}"
 
 

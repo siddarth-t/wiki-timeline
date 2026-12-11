@@ -14,7 +14,7 @@ TOPIC_RULES = [
     ]),
     ("Earth & life", [
         "geologic", "eon", "epoch", "extinction", "glacial", "ice age", "stage", "impact crater", "crater",
-        "evolution", "species", "fossil", "volcan", "climate", "chronostratigraphic", "geochronologic",
+        "evolution", "species", "taxon", "fossil", "volcan", "climate", "chronostratigraphic", "geochronologic",
     ]),
     ("Disasters & disease", [
         "disaster", "earthquake", "pandemic", "epidemic", "famine", "flood", "hurricane", "cyclone", "typhoon",
