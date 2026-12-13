@@ -29,7 +29,7 @@ function load() {
   vm.createContext(context);
   const root = path.resolve(__dirname, "../web");
   for (const file of ["calendar.js", "periods.js", "app.js"]) {
-    const code = fs.readFileSync(path.join(root, file), "utf8").replace("  start();", "  globalThis.app = { state, elements, attachOverviewHandlers, readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, animateMarker, retireElement, reuseElement, elementCache }; ");
+    const code = fs.readFileSync(path.join(root, file), "utf8").replace("  start();", "  globalThis.app = { state, elements, attachOverviewHandlers, clampView, resizeViewEdge, renderOverview, setView, readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, animateMarker, retireElement, reuseElement, elementCache }; ");
     vm.runInContext(code, context);
   }
   vm.runInContext("globalThis.periods = Periods;", context);
@@ -109,8 +109,8 @@ test("overview edges resize independently, cannot cross, and the middle pans", (
     const target = edge ? { closest: () => ({ dataset: { edge } }) } : app.elements.overviewWindow;
     target.closest ||= () => null;
     handlers.pointerdown({ clientX: from, target, button: 0, pointerType: "mouse", pointerId: 1 });
-    handlers.pointermove({ clientX: to });
-    handlers.pointerup();
+    handlers.pointermove({ clientX: to, pointerId: 1 });
+    handlers.pointerup({ pointerId: 1 });
     return [app.state.viewStart, app.state.viewSpan];
   }
   assert.deepEqual(drag("start", 200, 100), [1000, 2000]);
@@ -126,6 +126,61 @@ test("overview edges resize independently, cannot cross, and the middle pans", (
   assert.ok(prevented);
 });
 
+
+test("the full overview has no hidden padding or dead travel at either end", () => {
+  const { app } = load();
+  const { state, elements } = app;
+  const minDay = -13.787e9 * 365.2425;
+  const maxDay = 20820;
+  Object.assign(state, { minDay, maxDay });
+  elements.overviewWindow.style = {};
+  app.attachOverviewHandlers();
+  const handlers = elements.overview.handlers;
+  for (const edge of ["start", "end"]) {
+    app.setView(-15e9 * 365.2425, 16e9 * 365.2425);
+    app.renderOverview();
+    assert.equal(state.viewStart, minDay);
+    assert.equal(state.viewSpan, maxDay - minDay);
+    const from = edge === "start" ? 0 : 800;
+    const target = { closest: () => ({ dataset: { edge } }) };
+    handlers.pointerdown({ pointerId: 1, clientX: from, target });
+    handlers.pointermove({ pointerId: 2, clientX: 400 });
+    assert.equal(state.viewSpan, maxDay - minDay);
+    handlers.pointermove({ pointerId: 1, clientX: from ? 790 : 10 });
+    app.renderOverview();
+    assert.ok(Math.abs(parseFloat(elements.overviewWindow.style.width) - 98.75) < 1e-8);
+    if (from) assert.equal(state.viewStart, minDay);
+    else assert.equal(state.viewStart + state.viewSpan, maxDay);
+    handlers.pointermove({ pointerId: 1, clientX: from ? 900 : -100 });
+    handlers.lostpointercapture({ pointerId: 1 });
+    assert.equal(state.overviewDragging, false);
+    assert.equal(state.viewStart, minDay);
+    assert.equal(state.viewSpan, maxDay - minDay);
+  }
+});
+
+test("future padding cannot prevent the left handle reaching the first event", () => {
+  const { app } = load();
+  const unit = 1e9 * 365.2425;
+  Object.assign(app.state, { minDay: -13.787 * unit, maxDay: 0 });
+  app.setView(-11 * unit, 14 * unit);
+  assert.equal(app.state.viewStart, app.state.minDay);
+  app.setView(-10 * unit, 13 * unit);
+  assert.equal(app.state.viewStart + app.state.viewSpan, 0);
+  app.resizeViewEdge("start", -16 * unit);
+  assert.equal(app.state.viewStart, app.state.minDay);
+  assert.equal(app.state.viewStart + app.state.viewSpan, 0);
+  app.resizeViewEdge("end", 2 * unit);
+  assert.equal(app.state.viewStart, app.state.minDay);
+});
+
+test("detail levels round-trip through links and ignore invalid input", () => {
+  const { app, location } = load();
+  for (const [value, expected] of [["0", 0], ["4", 4], ["8", 2], ["", 2], ["-1", 2]]) {
+    location.hash = "#detail=" + value;
+    assert.equal(app.readHash().detail, expected);
+  }
+});
 
 test("close markers group into a zoom target while selected events stay accessible", () => {
   const { app } = load();

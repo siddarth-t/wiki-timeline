@@ -43,9 +43,11 @@ class RankingTests(unittest.TestCase):
         self.assertFalse(any(title.startswith("Recent event") for title in titles))
         self.assertEqual(result["inView"], 23)
 
-    def test_explicit_filter_preserves_its_subject_at_any_scale(self):
+    def test_topic_keeps_scale_limits_while_explicit_period_preserves_its_subject(self):
         self.add("World War II", 1939, kind="span", end=1945, topic="War & conflict")
         result = self.view(-4600000000, 2030, topic="War & conflict")
+        self.assertEqual(result["points"], [])
+        result = self.view(-4600000000, 2030, period="World War II")
         self.assertEqual([event["title"] for event in result["points"]], ["World War II"])
 
     def test_historical_zoom_restores_wars_and_excludes_calendar_articles(self):
@@ -159,6 +161,46 @@ class RankingTests(unittest.TestCase):
         database.store_class_labels(self.connection, {"Q16521": "extinct taxon"})
         derive.rebuild_derived(self.connection, lambda _: None)
         self.assertEqual(self.connection.execute("SELECT primary_topic FROM events").fetchone()[0], "Earth & life")
+
+    def test_major_only_keeps_universe_landmarks_and_excludes_local_details(self):
+        self.add("Big Bang", -13_787_000_000)
+        self.add("Formation of Earth", -4_540_000_000, kind="formation", description="third planet from the Sun")
+        self.add("A fossil", -400_000_000, 99, description="species of fish")
+        result = self.view(-13_787_000_000, 2026, detail=0)
+        self.assertEqual({e["title"] for e in result["points"]}, {"Big Bang", "Formation of Earth"})
+
+    def test_zoom_and_detail_control_eligibility_even_without_competition(self):
+        self.add("World War II", 1939, 90, kind="span", end=1945)
+        self.add("Battle of Midway", 1942, 96)
+        self.add("A medal", 1942, 99, kind="award")
+        self.assertFalse(self.view(-200000, 2026)["points"])
+        wide = self.view(-100, 2026)
+        self.assertEqual([e["title"] for e in wide["points"]], ["World War II"])
+        detailed = self.view(-100, 2026, detail=4)
+        self.assertEqual({e["title"] for e in detailed["points"]}, {"World War II", "Battle of Midway"})
+        self.assertEqual(wide["inView"], detailed["inView"])
+        self.assertEqual(self.view(-5000, 2026, detail=0)["points"], [])
+        self.assertEqual(self.view(1942, 1943, detail=4)["inView"], 3)
+
+    def test_strong_parent_relationships_reveal_nested_events_progressively(self):
+        for depth, title in enumerate(("Conflict", "Campaign", "Operation"), 0):
+            self.add(title, 1942)
+            self.connection.execute("UPDATE events SET subject_qid = ? WHERE id = ?", (f"Q{depth}", title))
+            if depth:
+                self.connection.execute("INSERT INTO event_parents VALUES (?, 'Q0', ?, 'part of')", (title, depth))
+        self.assertEqual([e["title"] for e in self.view(-1000, 2000)["points"]], ["Conflict"])
+        self.assertEqual([e["title"] for e in self.view(1000, 2000)["points"]], ["Conflict", "Campaign"])
+        self.assertEqual(len(self.view(1900, 2000)["points"]), 3)
+        self.assertEqual(len(self.view(-1000, 2000, parent="Q0")["points"]), 3)
+
+    def test_repeated_subjects_yield_to_other_events(self):
+        for title in ("A medal", "B medal", "C medal"):
+            self.add(title, 1970, 68, "award")
+        self.connection.execute("UPDATE events SET subject_qid = 'Q1'")
+        self.add("Independence of a country", 1970, 64, "year_entry", source="enwiki:1970")
+        self.add("Space mission", 1970, 61, "year_entry", source="enwiki:1970")
+        events = self.view(1970, 1971, per=3)["points"]
+        self.assertEqual([e["title"] for e in events], ["Independence of a country", "A medal", "Space mission"])
 
     def test_recent_cluster_respects_visible_bounds(self):
         self.add("A recent event", 1940)

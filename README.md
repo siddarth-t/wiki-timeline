@@ -1,8 +1,8 @@
 # WikiTimeline
 
-WikiTimeline displays historical events from Wikidata and English Wikipedia year pages. It supports zooming from the Big Bang to a single day, panning, date search, and filters for topics, people, periods, and larger events.
+WikiTimeline displays historical events from Wikidata, English Wikipedia timelines and year pages. It supports zooming from the Big Bang to a single day, panning, date search, and filters for topics, people, periods, and larger events.
 
-A small catalog of sourced milestones fills gaps in cosmic history, evolution, early technology and civilizations. Events from Wikimedia are extracted with rule-based code, stored in SQLite, and served by Python. The app uses only the Python standard library and plain HTML, CSS, and JavaScript. It needs no API keys or paid services. As visitors zoom in, the server fetches missing year pages in the background and caches them.
+A small catalog of sourced milestones fills gaps in cosmic history, evolution, early technology and civilizations. Events from Wikimedia are extracted with rule-based code, stored in SQLite, and served by Python. The app uses only the Python standard library and plain HTML, CSS, and JavaScript. It needs no API keys or paid services. As visitors zoom in, the server fetches missing timelines and year pages in the background and caches them.
 
 ## Requirements
 
@@ -30,6 +30,7 @@ py timeline.py load-starter --replace
 
 - **Step through periods**: the title above the timeline names the period you are in (Human history, 20th century, 1940s, 1942, June 1942…). The ◀ ▶ buttons, or the left and right arrow keys, go to the previous or next one. The breadcrumbs above the title go back out to any larger period.
 - **Zoom one level at a time**: the zoom buttons are named after the level they go to (for example "− Decade" and "+ Month"). The up and down arrow keys do the same. The row of smaller periods under the title counts events starting in each period; click one to go into it.
+- **Detail**: move the slider left to focus on major events or right to show more specific ones. The five levels are saved in the URL. Counts include records hidden at the current scale.
 - **Event list**: the panel beside the timeline lists the events in view in date order, grouped by the next smaller period. Click one to open it; hover to find it on the timeline. The Events button shows or hides it. Selecting an event opens its details in the same space.
 - **Pan and zoom freely**: drag the timeline, or scroll or pinch over it. Zooming keeps the point under the pointer fixed. Shift with the left and right arrow keys pans a little.
 - **Search** (press `/` to focus it): type a year or date to go there, for example `1942`, `4 June 1942`, `1942-06-04`, `44 BCE`, `66 million years ago`, or `13.8 billion years ago`. The same box finds larger events (World War II, Pacific War…), people, topics and periods to filter by. Filters combine, and choosing a larger event or a period also zooms to it.
@@ -63,15 +64,19 @@ Biological origin and range markers also depend on taxonomic breadth. When the s
 
 ### Fetching as you zoom
 
-When the view covers 400 years or less, the server checks which decades in view have no stored year pages and fetches them in the background, starting with the up to six decades nearest the centre of the view. While that runs, the status line shows "fetching N decades from Wikipedia…" and the page refreshes itself every few seconds.
+For views up to 400 years wide from 800 BCE onward, the server downloads missing Wikipedia year pages for up to six decades nearest the center. The timeline refreshes while downloads run.
+
+For earlier dates or wider views, `wikitimeline/chronologies.py` selects up to two overlapping Wikipedia pages near the visible center. The index covers cosmic history, early galaxies, open clusters, geology, evolution, prehistory, ancient and medieval history and modern centuries. The server caches dated entries with revision links and attribution. It skips unrecognized dates and leaves gaps where no source provides an event. Close views prefer available year pages over summary entries from the same year.
+
+Ages use 1950 as the reference year. Cosmic elapsed times use the timeline’s 13.787-billion-year Big Bang estimate. Approximate early dates and ranges are labeled in the details. Exact title and date matches and selected aliases with compatible dates share a marker and retain their sources.
 
 The server first downloads missing year pages in batches of up to ten, parses them, and makes their entries available. It then resolves their article links to Wikidata items and derives people, parent relationships, topics, and rankings. Up to 12 linked non-human items per decade with start or end dates and at least 20 Wikipedia language editions are imported for additional events. This is not restricted to wars and battles.
 
 Downloads are prioritized between stages. A running linking stage finishes before another job starts, so new views can still wait. Stored pages marked as unlinked are reused after an interruption.
 
-Completed decades use cached data on later visits. Automatic downloads have a 50 MiB retained-payload budget, adjustable with `serve --cache-mb 25`. Older automatically fetched sources and unused metadata are evicted and can be fetched again. The bundled foundation, existing databases and deliberate CLI imports are protected; importing an already cached year pins it. The budget includes source text and metadata estimates, but excludes SQLite indexes, free pages and saved imports. In-progress batches may temporarily exceed it; SQLite reuses freed space rather than shrinking the file on each eviction. Exporting a starter snapshot intentionally includes all retained content as permanent data. A failed decade becomes eligible for retry after ten minutes when requested again. Fetching time depends on the amount of linking work and Wikimedia responses.
+Completed downloads use cached data on later visits. Automatic downloads have a 50 MiB retained-payload budget, adjustable with `serve --cache-mb 25`. Older automatically fetched sources and unused metadata are evicted and can be fetched again. The bundled foundation, existing databases and deliberate CLI imports are protected; importing an already cached year pins it. The budget includes source text and metadata estimates, but excludes SQLite indexes, free pages and saved imports. In-progress batches may temporarily exceed it; SQLite reuses freed space rather than shrinking the file on each eviction. Exporting a starter snapshot intentionally includes all retained content as permanent data. A failed download becomes eligible for retry after ten minutes when requested again. Fetching time depends on the amount of linking work and Wikimedia responses.
 
-Wider views use the starter dataset and previously imported or fetched events. Wikidata is not searched live by date; earlier date-range query tests took 30 to 60 seconds or timed out.
+All views start with stored data. Live fetching uses indexed pages because earlier live Wikidata date-range searches took 30 to 60 seconds or timed out.
 
 To serve only what is stored:
 
@@ -145,7 +150,7 @@ py timeline.py sync
 
 The sync:
 
-1. Checks active Wikipedia year pages, active imported Wikidata items, and linked-item metadata for revision changes, in batches of up to 50.
+1. Checks active Wikipedia timelines and year pages, active imported Wikidata items, and linked-item metadata for revision changes, in batches of up to 50.
 2. Queues only the sources that changed, were deleted, or were redirected or merged.
 3. Re-fetches and reprocesses each changed source. Events that disappeared from the source are deleted, and new ones are added under their stable IDs.
 4. Refreshes metadata for linked items whose Wikidata entry changed, then recomputes rankings, topics, people, parent events and duplicate merges.
@@ -235,7 +240,7 @@ py timeline.py build-starter --force
 ### Pipeline
 
 ```
-Wikipedia year pages ──► rule-based wikitext parser ─┐
+Wikipedia pages ───────► rule-based wikitext parser ─┐
                                                      ├─► SQLite (events, links, sources) ─► derived tables ─► web API ─► browser
 Wikidata items ───────► rule-based statement mapper ─┘                                       (people, topics,
                                                                                               parents, scores,
@@ -251,7 +256,8 @@ Wikidata items ───────► rule-based statement mapper ─┘      
 | `wikitimeline/timescale.py` | Day numbers, calendars, date precision and date formatting |
 | `wikitimeline/database.py` | Schema and writes |
 | `wikitimeline/importer.py` | Orchestrates imports |
-| `wikitimeline/live.py` | Fetches the decades visitors zoom into, in the background |
+| `wikitimeline/live.py` | Fetches timelines and decades in the background |
+| `wikitimeline/chronologies.py` | Source index and parsers for timeline articles and astronomical tables |
 | `wikitimeline/derive.py` and `classify.py` | People, parent events, topics, ranking and duplicate merging |
 | `wikitimeline/sync.py` | Incremental, resumable sync |
 | `wikitimeline/server.py` | JSON API and static file server |
@@ -322,13 +328,13 @@ When a filter is active, a context bonus is added before choosing what to show:
 
 The query adjusts that base score to the **visible** time scale, independently of the extra area fetched for panning. This is a display heuristic, not an objective measure of importance:
 
-- Wikipedia year entries receive 65% of their base score so a link to a widely covered article does not outweigh the whole event. Their preferred display range is 100 years; personal milestones use 1–30 years depending on kind, and other historical events use 10,000 years.
-- Curated milestones use their assigned display range. Other older events use a wider range based on their age. Recognized planetary and biosphere milestones receive a broad-scale bonus; individual fossil species and genera use a narrower range. Short events such as mass extinctions do not need long durations to qualify.
-- Beyond that preferred range, scores decline smoothly by 22 points per factor of ten in the visible span. Spans much longer than the visible window also lose priority, so ancient species ranges do not dominate modern history. An explicit topic, person, parent, or period filter bypasses these scale penalties.
-- At unfiltered spans of five million years or more, records starting within the last 100,000 years share a **Recent history** zoom target. This includes recent natural events, not just human activity. The grouping does not delete or modify any records.
+- Each event has a maximum visible span. At Balanced, a world war can appear across 20,000 years, a battle across 500 and a personal award across one. Strong parent relationships narrow the range of nested events. Topic filters keep these thresholds. Person, parent and period filters bypass them.
+- Detail scales these limits by 0.125, 0.35, 1, 3 or 8. For unfiltered views at or above one million years times that factor, the last 100,000 years share a **Recent history** zoom target.
+- Ranking uses event type, duration, taxonomic breadth, curated ranges, direct ancestry and language coverage. Year-page scores use 55% of the linked score plus 12. Significant transitions receive a bonus. Repeated events of the same kind involving the same subject lose up to 36 points. Explicit subject filters disable this penalty.
+- Scores decline by 22 points per factor of ten beyond the preferred range. Spans much longer than the view also lose priority. Focused filters bypass these score reductions.
 - Calendar-year and century articles are omitted from event candidates. Counts still describe stored records.
 
-After applying filters, the server selects points by start day and longer spans by overlap. The browser requests a margin for panning and five point candidates per bucket, targeting about one bucket per 115 pixels. Bucket widths snap to powers of two days on an absolute grid. Each bucket prioritizes the best candidate from each of four subdivisions before taking additional candidates by score, giving different dates a chance to appear. Up to 60 longer spans are returned separately. Spans shorter than 1.2% of the visible interval become point markers.
+After applying filters, the server selects points by start day and longer spans by overlap. The browser requests a margin for panning and two to ten point candidates per bucket depending on Detail, targeting about one bucket per 115 pixels. Bucket widths snap to powers of two days on an absolute grid. Each bucket prioritizes the best candidate from each of four subdivisions before taking additional candidates by score, giving different dates a chance to appear. Up to 60 longer spans are returned separately. Spans shorter than 1.2% of the visible interval become point markers.
 
 The browser groups highlights within 12 pixels into clickable zoom targets (except at spans of 14 days or less). It places labels in priority order, reusing their previous lanes where possible. Markers without room appear on the axis. Labels rise from the axis on arrival and retract on departure. Layout changes glide between positions with attached stems; timeline coordinates follow panning and zooming directly. Reduced-motion settings skip these animations.
 
@@ -341,7 +347,7 @@ The **Go to a period…** button opens a searchable panel with date ranges, grou
 ## Attribution and licenses
 
 - **Wikidata** data is available under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Every Wikidata event links to its item.
-- **Wikipedia** text from year pages is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). WikiTimeline reuses entry text after removing wiki markup. Each such event shows the page it came from, the exact revision used, a link to the page history (the list of authors), and the license. If you redistribute the database or the starter file, the Wikipedia-derived text in it stays under CC BY-SA 4.0 with the same attribution.
+- **Wikipedia** text from year pages and timelines is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). WikiTimeline reuses entry text after removing wiki markup. Each such event shows the page it came from, the exact revision used, a link to the page history (the list of authors), and the license. If you redistribute the database or the starter file, the Wikipedia-derived text in it stays under CC BY-SA 4.0 with the same attribution.
 - WikiTimeline is an independent project. It is not affiliated with or endorsed by the Wikimedia Foundation, and it does not use Wikipedia or Wikidata logos or branding.
 
 ## Tests
@@ -358,13 +364,13 @@ node --test tests/test_navigation.cjs
 
 ## Limitations
 
-- **Zoomed-out views show only what is stored.** Decades are fetched only once a view of 400 years or less reaches them, so a wide view stays sparse in periods nobody has zoomed into yet. Years before about 500 BC mostly redirect to decade pages, which are not parsed, so live fetching adds little there.
+- **Coverage varies.** The index covers selected reference pages. Some periods have very few dated events, and many early year pages redirect to decade pages that are not parsed.
 - **Uncached decades take time to fetch.** Entries appear before linking finishes, and subsequent linking can take several minutes. Request pacing and Wikimedia response times affect both stages.
 - **Rule-based parsing is conservative.** Entries in unusual formats (several dates in one bullet, "circa" dates at the start, year pages that redirect to a decade page) are skipped or kept at month or year precision rather than guessed. Each import prints how many entries it skipped.
 - **Relationships from links are approximate.** A dated parent may match with up to 366 days of slack on either side. Page prefixes can also supply relationships. An article mentioned in passing can therefore become a parent. People linked from entry text are labelled "linked", not "participant".
 - **Duplicate matching depends on article links and dates.** Entries with different start dates or no shared item remain separate. Single-day entries can merge with longer spans sharing their start date, as described above.
 - **Topics are keyword rules** over English class labels, so some events get no topic or an imperfect one.
-- **Only English** labels, descriptions and year pages are used.
+- **Only English** labels, descriptions and Wikipedia pages are used.
 - **Years before 1583 on year pages are read as Julian** dates, matching Wikipedia's convention. A page that uses Gregorian dates for those years would be off by a few days.
 - **Sync time grows with the data.** Revision checks and changed-source processing share the client's request pacing. Linked metadata also adds to the number of checks.
 - **The starter file has no raw source documents** (to stay small), so `reprocess` only covers sources imported or synced locally. `sync` refetches anything that changed.

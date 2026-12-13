@@ -1,7 +1,6 @@
 (() => {
   const DAYS_PER_YEAR = Calendar.DAYS_PER_YEAR;
   const MIN_VIEW_DAYS = 1;
-  const MAX_VIEW_DAYS = 16e9 * DAYS_PER_YEAR;
   const AXIS_HEIGHT = 58;
   const SPAN_LANE_HEIGHT = 30;
   const SPAN_LAYER_TOP = 8;
@@ -82,6 +81,8 @@
     zoomIn: document.getElementById("zoom-in"),
     zoomOutLabel: document.getElementById("zoom-out-label"),
     zoomInLabel: document.getElementById("zoom-in-label"),
+    detailLevel: document.getElementById("detail-level"),
+    detailLabel: document.getElementById("detail-label"),
     listToggle: document.getElementById("list-toggle"),
     children: document.getElementById("children"),
     eventList: document.getElementById("event-list"),
@@ -107,7 +108,7 @@
     width: 1,
     height: 1,
     minDay: Calendar.daysFromCivil(-13800000000, 1, 1),
-    maxDay: Calendar.daysFromCivil(Calendar.PRESENT_YEAR + 1, 1, 1),
+    maxDay: Math.floor(Date.now() / 86400000) + 1,
     organization: "calendar",
     regions: [],
     periodLevel: "auto",
@@ -122,6 +123,7 @@
     inFlight: null,
     loadError: null,
     fetching: 0,
+    detail: 2,
     cardLanes: new Map(),
     clusters: new Map(),
     childCounts: { key: null, counts: null },
@@ -207,11 +209,8 @@
   }
 
   function clampView(start, span) {
-    const clampedSpan = Math.min(MAX_VIEW_DAYS, Math.max(MIN_VIEW_DAYS, span));
-    const lowest = state.minDay - clampedSpan * 0.25;
-    const highest = state.maxDay + clampedSpan * 0.25 - clampedSpan;
-    const clampedStart = highest < lowest ? (lowest + highest) / 2 : Math.min(highest, Math.max(lowest, start));
-    return { start: clampedStart, span: clampedSpan };
+    span = Math.min(state.maxDay - state.minDay, Math.max(MIN_VIEW_DAYS, span));
+    return { start: Math.min(state.maxDay - span, Math.max(state.minDay, start)), span };
   }
 
   function setView(start, span) {
@@ -225,7 +224,7 @@
 
   function zoomAround(x, factor) {
     const anchorDay = xToDay(x);
-    const newSpan = Math.min(MAX_VIEW_DAYS, Math.max(MIN_VIEW_DAYS, state.viewSpan * factor));
+    const newSpan = Math.min(state.maxDay - state.minDay, Math.max(MIN_VIEW_DAYS, state.viewSpan * factor));
     setView(anchorDay - (x / state.width) * newSpan, newSpan);
   }
 
@@ -855,7 +854,7 @@
     const points = state.points.filter(showTimelineEvent).filter((point) => point.start >= state.viewStart && point.start <= viewEnd);
     const ongoing = spans.filter((span) => span.start < state.viewStart).sort((a, b) => b.score - a.score);
     const items = [...spans.filter((span) => span.start >= state.viewStart), ...points].sort((a, b) => a.start - b.start || b.score - a.score);
-    const key = `${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}`;
+    const key = `${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}#${state.fetching}`;
     if (key === state.listKey) return;
     state.listKey = key;
     const groupLevel = Math.min(LEVELS.length - 1, currentLevelIndex() + 1);
@@ -874,7 +873,7 @@
       html.push(listItem(item));
     }
     if (!items.length && !ongoing.length) {
-      html.push(`<p class="list-more">${state.fetching ? "Fetching this period from Wikipedia…" : "Nothing recorded here yet."}</p>`);
+      html.push(`<p class="list-more">${state.fetching ? "Fetching this period from Wikipedia…" : state.inView ? "Zoom in or increase detail to see more." : "Nothing recorded here yet."}</p>`);
     } else if (state.inView > points.length + spans.length) {
       const hidden = (state.inView - points.length - spans.length).toLocaleString("en-US");
       html.push(`<p class="list-more">${hidden} more in this period. Pick a smaller period above or zoom in to see them.</p>`);
@@ -1020,7 +1019,7 @@
     } else if (state.inView !== null) {
       const total = state.inView.toLocaleString("en-US");
       const fetching = state.fetching
-        ? ` · fetching ${state.fetching} decade${state.fetching === 1 ? "" : "s"} from Wikipedia…`
+        ? " · fetching from Wikipedia…"
         : "";
       elements.inViewCount.textContent = `${visibleCount} highlighted · ${total} in this period${fetching}`;
     }
@@ -1032,10 +1031,10 @@
     if (nothingVisible) {
       elements.emptyMessage.textContent = state.fetching
         ? "Fetching this period from Wikipedia…"
+        : state.inView > 0
+        ? "No highlights at this scale. Zoom in or increase detail."
         : Object.keys(state.filters).length
         ? "No events match these filters in this period. Zoom out, pan, or remove a filter."
-        : state.organization !== "calendar" && state.inView > 0
-        ? "No event markers in this view. Period labels are shown above."
         : "No events in this period yet. Zoom out or pan to explore.";
     }
   }
@@ -1093,10 +1092,10 @@
       !state.inFlight &&
       loaded &&
       loaded.filterKey === filterKey &&
-      loaded.start <= state.viewStart &&
-      loaded.end >= viewEnd &&
-      loaded.span / 2 / state.viewSpan < 1.3 &&
-      loaded.span / 2 / state.viewSpan > 0.77
+      loaded.start === Math.floor(state.viewStart) &&
+      loaded.end === Math.ceil(viewEnd) &&
+      loaded.detail === state.detail &&
+      loaded.width === state.width
     ) {
       return;
     }
@@ -1109,7 +1108,8 @@
     params.set("count_start", Math.floor(state.viewStart));
     params.set("count_end", Math.ceil(viewEnd));
     params.set("buckets", buckets);
-    params.set("per", 5);
+    params.set("per", [2, 3, 5, 7, 10][state.detail]);
+    params.set("detail", state.detail);
     if (state.inFlight) state.inFlight.abort();
     const controller = new AbortController();
     state.inFlight = controller;
@@ -1126,11 +1126,13 @@
       state.loadError = null;
       const finishedFetching = state.fetching > 0 && !data.fetching;
       state.fetching = data.fetching;
-      state.loaded = data.fetching ? null : { start: fetchStart, end: fetchEnd, span: fetchEnd - fetchStart, filterKey };
+      state.loaded = data.fetching ? null : { start: Number(params.get("count_start")), end: Number(params.get("count_end")),
+        detail: Number(params.get("detail")), width: state.width, filterKey };
       if (data.fetching) {
         clearTimeout(state.fetchTimer);
         state.fetchTimer = setTimeout(fetchEvents, LIVE_REFRESH_MS);
       } else if (finishedFetching) {
+        if (!state.overviewDragging) refreshOverview();
         loadMeta();
       }
       scheduleRender();
@@ -1156,6 +1158,7 @@
       const params = filterQuery();
       params.set("start", Math.round(state.viewStart));
       params.set("span", Math.max(1, Math.round(state.viewSpan)));
+      if (state.detail !== 2) params.set("detail", state.detail);
       if (state.selectedId) params.set("event", state.selectedId);
       if (state.organization !== "calendar") params.set("organize", state.organization);
       if (state.regions.length) params.set("regions", state.regions.join("|"));
@@ -1182,6 +1185,7 @@
     result.regions = [...new Set((params.get("regions") || "").split("|"))].filter((region) => regions.has(region));
     result.periodFocus = Periods.catalogue(result.organization, result.regions).some((item) => item.id === params.get("section")) ? params.get("section") : null;
     result.periodLevel = ["0", "1", "2", "3"].includes(params.get("level")) ? params.get("level") : "auto";
+    result.detail = /^[0-4]$/.test(params.get("detail")) ? Number(params.get("detail")) : 2;
     result.event = params.get("event");
     return result;
   }
@@ -1358,7 +1362,7 @@
     }
     if (detail.license.name) {
       const attribution = detail.permanentUrl
-        ? `Text from the English Wikipedia article <a href="${escapeHtml(detail.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(detail.sourceName.replace("Wikipedia: ", ""))}</a> (<a href="${escapeHtml(detail.permanentUrl)}" target="_blank" rel="noopener">revision ${escapeHtml(detail.revision)}</a>, <a href="${escapeHtml(detail.sourceUrl.split("#")[0])}?action=history" target="_blank" rel="noopener">authors</a>), licensed <a href="${escapeHtml(detail.license.url)}" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Shown after removing wiki markup.`
+        ? `Text from the English Wikipedia article <a href="${escapeHtml(detail.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(detail.sourceName.replace("Wikipedia: ", ""))}</a> (<a href="${escapeHtml(detail.permanentUrl)}" target="_blank" rel="noopener">revision ${escapeHtml(detail.revision)}</a>, <a href="${escapeHtml(detail.sourceUrl.split("#")[0])}?action=history" target="_blank" rel="noopener">authors</a>), licensed <a href="${escapeHtml(detail.license.url)}" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Adapted from the source with wiki markup removed.`
         : `Description and dates from <a href="${escapeHtml(detail.sourceUrl)}" target="_blank" rel="noopener">Wikidata</a>, <a href="${escapeHtml(detail.license.url)}" target="_blank" rel="noopener">CC0</a>.`;
       sections.push(`<p class="detail-license">${attribution}</p>`);
     }
@@ -1520,7 +1524,7 @@
 
   function overviewRange() {
     const fullSpan = state.maxDay - state.minDay;
-    const span = Math.min(fullSpan, Math.max(state.viewSpan * OVERVIEW_CONTEXT, 60));
+    const span = Math.min(fullSpan, state.viewSpan * OVERVIEW_CONTEXT);
     const center = state.viewStart + state.viewSpan / 2;
     const start = Math.min(Math.max(center - span / 2, state.minDay), state.maxDay - span);
     return { start, end: start + span, full: span >= fullSpan };
@@ -1533,9 +1537,10 @@
     if (state.overviewDragging) return false;
     const span = overview.end - overview.start;
     const viewEnd = state.viewStart + state.viewSpan;
-    if (state.viewStart < overview.start || viewEnd > overview.end) return true;
+    if (state.viewStart <= overview.start && overview.start > state.minDay) return true;
+    if (viewEnd >= overview.end && overview.end < state.maxDay) return true;
     if (state.viewSpan > span / 4 && !overview.full) return true;
-    return state.viewSpan < span / (OVERVIEW_CONTEXT * 3);
+    return state.viewSpan < span / (OVERVIEW_CONTEXT * 2);
   }
 
   function refreshOverview() {
@@ -1596,8 +1601,9 @@
   }
 
   function resizeViewEdge(edge, day, start = state.viewStart, end = state.viewStart + state.viewSpan) {
-    const span = Math.min(MAX_VIEW_DAYS, Math.max(MIN_VIEW_DAYS, edge === "start" ? end - day : day - start));
-    setView(edge === "start" ? end - span : start, span);
+    if (edge === "start") start = Math.min(end - MIN_VIEW_DAYS, Math.max(state.minDay, day));
+    else end = Math.max(start + MIN_VIEW_DAYS, Math.min(state.maxDay, day));
+    setView(start, end - start);
   }
 
   function attachOverviewHandlers() {
@@ -1605,28 +1611,38 @@
     const dayAt = (clientX) => {
       const bounds = elements.overview.getBoundingClientRect();
       const overview = state.overview;
-      return overview.start + ((clientX - bounds.left) / bounds.width) * (overview.end - overview.start);
+      const offset = clientX - bounds.left - (elements.overview.clientLeft || 0);
+      const fraction = offset / (elements.overview.clientWidth || bounds.width);
+      return overview.start + Math.max(0, Math.min(1, fraction)) * (overview.end - overview.start);
     };
     elements.overview.addEventListener("pointerdown", (event) => {
-      if (!state.overview || (event.button !== 0 && event.pointerType === "mouse")) return;
+      if (drag || !state.overview || (event.button !== 0 && event.pointerType === "mouse")) return;
       stopAnimation();
       elements.overview.setPointerCapture(event.pointerId);
       const edge = event.target.closest("[data-edge]")?.dataset.edge;
       if (!edge && !elements.overviewWindow.contains(event.target)) {
         setView(dayAt(event.clientX) - state.viewSpan / 2, state.viewSpan);
       }
-      drag = { edge, startDay: dayAt(event.clientX), startView: state.viewStart, endView: state.viewStart + state.viewSpan };
+      drag = { edge, pointerId: event.pointerId, startDay: dayAt(event.clientX), startView: state.viewStart, endView: state.viewStart + state.viewSpan };
       state.overviewDragging = true;
       elements.overview.classList.add("is-dragging");
     });
     elements.overview.addEventListener("pointermove", (event) => {
-      if (!drag) return;
-      const delta = dayAt(event.clientX) - drag.startDay;
-      if (drag.edge) resizeViewEdge(drag.edge, (drag.edge === "start" ? drag.startView : drag.endView) + delta, drag.startView, drag.endView);
-      else setView(drag.startView + delta, drag.endView - drag.startView);
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const day = dayAt(event.clientX);
+      const delta = day - drag.startDay;
+      const { start, end } = state.overview;
+      if (drag.edge) {
+        const anchor = drag.edge === "start" ? drag.startView : drag.endView;
+        const target = day === start || day === end ? day : Math.min(end, Math.max(start, anchor + delta));
+        resizeViewEdge(drag.edge, target, drag.startView, drag.endView);
+      } else {
+        const span = drag.endView - drag.startView;
+        setView(Math.min(end - span, Math.max(start, drag.startView + delta)), span);
+      }
     });
-    const finish = () => {
-      if (!drag) return;
+    const finish = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
       drag = null;
       state.overviewDragging = false;
       elements.overview.classList.remove("is-dragging");
@@ -1635,6 +1651,7 @@
     };
     elements.overview.addEventListener("pointerup", finish);
     elements.overview.addEventListener("pointercancel", finish);
+    elements.overview.addEventListener("lostpointercapture", finish);
     elements.overview.addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
       stopAnimation();
@@ -1646,7 +1663,20 @@
     });
   }
 
+  function setDetail(level) {
+    state.detail = level;
+    const label = ["Major only", "Less", "Balanced", "More", "Most"][level];
+    elements.detailLevel.value = level;
+    elements.detailLevel.setAttribute("aria-valuetext", label);
+    elements.detailLabel.textContent = label;
+  }
+
   function attachControlHandlers() {
+    elements.detailLevel.addEventListener("input", () => {
+      setDetail(Number(elements.detailLevel.value));
+      scheduleFetch();
+      scheduleHashUpdate();
+    });
     elements.searchInput.addEventListener("focus", updateSearchResults);
     elements.searchInput.addEventListener("input", () => {
       clearTimeout(state.facetTimer);
@@ -1729,8 +1759,8 @@
   }
 
   function namedViewRange(name) {
-    const today = Calendar.daysFromCivil(Calendar.PRESENT_YEAR, 12, 31);
-    if (name === "all") return [state.minDay - 0.02 * (today - state.minDay), today];
+    const today = state.maxDay;
+    if (name === "all") return [state.minDay, state.maxDay];
     if (name === "earth") return [Calendar.daysFromCivil(-4700000000, 1, 1), today];
     if (name === "ww2") return [Calendar.daysFromCivil(1939, 1, 1), Calendar.daysFromCivil(1946, 1, 1)];
     return [Calendar.daysFromCivil(-3499, 1, 1), today];
@@ -1764,7 +1794,7 @@
       elements.syncStatus.textContent = (lastSync
         ? `Last successful sync with Wikimedia: ${lastSync}`
         : `Not synced yet${snapshot ? ` · starter data captured ${snapshot}` : ""}`)
-        + (meta.live ? " · decades you zoom into are fetched from Wikipedia on demand" : "");
+        + (meta.live ? " · Wikipedia timelines and year pages load on demand" : "");
     } catch (error) {
       elements.summary.textContent = "Could not reach the WikiTimeline server.";
     }
@@ -1838,6 +1868,7 @@
     state.height = Math.max(1, elements.stage.clientHeight);
     const saved = readHash();
     state.filters = saved.filters;
+    setDetail(saved.detail);
     state.organization = saved.organization;
     state.regions = saved.regions;
     state.periodFocus = saved.periodFocus;
@@ -1859,6 +1890,7 @@
   function applyHashFromLocation() {
     const saved = readHash();
     state.filters = saved.filters;
+    setDetail(saved.detail);
     state.organization = saved.organization;
     state.regions = saved.regions;
     state.periodFocus = saved.periodFocus;

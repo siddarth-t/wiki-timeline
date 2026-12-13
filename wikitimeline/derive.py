@@ -1,9 +1,9 @@
 import math
 from collections import defaultdict, deque
 
-from . import classify, database, milestones, timescale
+from . import chronologies, classify, database, milestones, timescale
 
-DERIVED_VERSION = 4
+DERIVED_VERSION = 5
 YEAR_ENTRY_PENALTY = 8.0
 UNLINKED_ENTRY_SCORE = 12.0
 MAX_PARENT_DEPTH = 5
@@ -151,6 +151,12 @@ def rebuild_derived(connection, log=print):
             topic_texts.extend(class_labels_for(primary_entity, class_labels))
         milestone = milestones.catalog().get(event["id"])
         topics = [milestone["topic"]] if milestone else []
+        if event["kind"] == "timeline_entry":
+            page = event["source_key"].split(":", 1)[1]
+            if page in (chronologies.COSMOS, chronologies.GALAXIES, chronologies.CLUSTERS):
+                topics.append("Space & astronomy")
+            elif page in (chronologies.EARTH, chronologies.LIFE):
+                topics.append("Earth & life")
         kind_topic = classify.KIND_TOPICS.get(event["kind"])
         if kind_topic:
             topics.append(kind_topic)
@@ -238,6 +244,7 @@ def find_duplicates(connection, links_by_event):
                 break
             if row["id"] in duplicates:
                 break
+    duplicates.update(chronologies.duplicates(connection))
     for duplicate, canonical in duplicates.items():
         while canonical in duplicates:
             canonical = duplicates[canonical]

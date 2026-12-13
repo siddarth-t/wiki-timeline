@@ -1,13 +1,13 @@
 import json
 
-from . import database, derive, importer, wikimedia
+from . import chronologies, database, derive, importer, wikimedia
 
 CHECK_BATCH_SIZE = 50
 
 
 def check_targets(connection):
     targets = []
-    for row in connection.execute("SELECT identifier, revision FROM sources WHERE kind = 'enwiki_year' AND status = 'active' ORDER BY identifier"):
+    for row in connection.execute("SELECT identifier, revision FROM sources WHERE kind IN ('enwiki_year', 'enwiki_timeline') AND status = 'active' ORDER BY identifier"):
         targets.append(("page", row["identifier"], row["revision"]))
     source_items = set()
     for row in connection.execute("SELECT identifier, revision FROM sources WHERE kind = 'wikidata' AND status = 'active' ORDER BY identifier"):
@@ -112,7 +112,10 @@ def process_queue(connection, client, run_id, log):
                 removed_total += database.remove_source(connection, f"enwiki:{identifier}")
             else:
                 revision, wikitext = page
-                importer.process_year_page(client, connection, identifier, revision, wikitext, log)
+                if identifier in chronologies.SOURCES:
+                    chronologies.store(connection, identifier, revision, wikitext)
+                else:
+                    importer.process_year_page(client, connection, identifier, revision, wikitext, log)
             mark_done(connection, run_id, [row["item_key"]])
         elif row["action"] == "remove_page":
             removed_total += database.remove_source(connection, f"enwiki:{identifier}")

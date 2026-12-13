@@ -1,11 +1,15 @@
 import math
 import re
 
-from . import milestones
+from . import chronologies, milestones
 
 DAYS_PER_YEAR = 365.2425
 RECENT_YEAR = -100000
-CLUSTER_YEARS = 5_000_000
+CLUSTER_YEARS = 1_000_000
+DETAIL_FACTORS = (0.125, 0.35, 1, 3, 8)
+GLOBAL_CHANGE = re.compile(r"\b(world war [i12]+|global (?:conflict|pandemic)|industrial revolution|black death)\b", re.I)
+TURNING_POINT = re.compile(r"\b(independence|revolution|unification|abolition|peace treaty|first (?:human|crewed)|moon landing)\b", re.I)
+LOCAL_ACTION = re.compile(r"\b(battle|siege|skirmish|military operation|raid)\b", re.I)
 CALENDAR_TITLE = re.compile(r"(?:\d+(?: BCE?| CE| AD)?|\d+(?:st|nd|rd|th) (?:century|millennium)(?: BCE?| CE)?)", re.I)
 KIND_SCOPES = {"birth": 30, "death": 30, "marriage": 5, "award": 1, "took_office": 5, "left_office": 5, "publication": 20, "first_performance": 20}
 PLANETARY_TERMS = ("mass extinction", "oxygenation", "cambrian explosion", "big bang", "reionization", "recombination", "heavy bombardment", "origin of life")
@@ -23,28 +27,71 @@ def taxon_scope(kind, description, year, source):
     return TAXON_SCOPES[rank[1].lower()] if rank else None
 
 
-def visible_at_scale(kind, description, year, source, view_years, explicit_subject=False):
-    scope = milestones.catalog().get(source, {}).get("scope_years") or taxon_scope(kind, description, year, source)
-    return explicit_subject or scope is None or view_years <= scope * 8
+def display_range(kind, title, description, year, source, base, duration, depth):
+    if kind == "milestone":
+        return milestones.catalog().get(source, {}).get("scope_years", 2e9) * 8
+    if kind == "timeline_entry":
+        if source == "enwiki:" + chronologies.COSMOS:
+            return 16e9
+        if source == "enwiki:" + chronologies.CLUSTERS:
+            return 9e9
+        if year < -4_600_000_000:
+            return 1e9
+        if year < -400_000:
+            return min(5e9, max(2e6, abs(year) * 2))
+        return max(30000, abs(year) * 3) if year < -800 else 6000
+    if kind in KIND_SCOPES:
+        return KIND_SCOPES[kind] * (1 if kind in ("award", "marriage") else 4)
+    if year < RECENT_YEAR:
+        taxon = taxon_scope(kind, description, year, source)
+        if taxon:
+            return taxon * 8
+        if planetary(kind, title, description):
+            return 128e9
+        return max(1e6, abs(year) * 4) if kind != "discovery" else 1e9
+    if source.startswith("enwiki:"):
+        return 400 if base >= 50 else 100
+    if LOCAL_ACTION.search(title) or LOCAL_ACTION.search(description or ""):
+        return 500 / (4 ** max(0, depth - 2))
+    if GLOBAL_CHANGE.search(title) or GLOBAL_CHANGE.search(description or ""):
+        return 20000
+    if TURNING_POINT.search(title):
+        return 5000
+    reach = 10000 if base >= 65 else 3000 if base >= 40 else 1200
+    return max(reach, min(100000, duration * 100)) / (4 ** min(depth, 4))
+
+
+def planetary(kind, title, description):
+    text = (description or "").lower()
+    return any(term in title.lower() for term in PLANETARY_TERMS) or (
+        kind == "formation" and ("planet" in text or "natural satellite" in text)
+    )
+
+
+def visible_at_scale(kind, description, year, source, view_years, explicit_subject=False,
+                     title="", base=0, duration=0, depth=0, detail=2):
+    if explicit_subject:
+        return True
+    limit = display_range(kind, title, description, year, source, base, duration, depth)
+    return view_years <= limit * DETAIL_FACTORS[detail]
 
 
 def calendar_container(title, kind):
     return kind in {"span", "point", "beginning", "ending"} and bool(CALENDAR_TITLE.fullmatch(title))
 
 
-def score(base, kind, title, description, year, source, view_years, focused=False, duration_years=0):
+def score(base, kind, title, description, year, source, view_years, focused=False, duration_years=0, depth=0):
     # Scope is a display heuristic, not a claim about historical importance.
-    text = f"{title} {description or ''}".lower()
-    if source.startswith("enwiki:"):
-        base *= 0.65
+    if kind == "timeline_entry":
+        scope = display_range(kind, title, description, year, source, base, duration_years, depth) / 4
+    elif source.startswith("enwiki:"):
+        base = 0.55 * base + 12
         scope = 100
     elif kind in KIND_SCOPES:
         scope = KIND_SCOPES[kind]
     elif year < RECENT_YEAR:
         scope = max(100000, abs(year) * 4)
-        if any(term in title.lower() for term in PLANETARY_TERMS) or (
-            kind == "formation" and ("planet" in text or "natural satellite" in text)
-        ):
+        if planetary(kind, title, description):
             scope = 16e9
             base += 18
         else:
@@ -54,5 +101,12 @@ def score(base, kind, title, description, year, source, view_years, focused=Fals
     scope = milestones.catalog().get(source, {}).get("scope_years") or scope
     if focused:
         return base
+    if kind in ("award", "marriage", "took_office", "left_office"):
+        base -= 18
+    elif GLOBAL_CHANGE.fullmatch(title) or TURNING_POINT.search(title):
+        base += 12
+    elif kind == "span":
+        base += min(8, 2 * math.log10(1 + duration_years))
+    base -= 5 * depth
     base -= 16 * max(0, math.log10(max(1, duration_years) / (max(1, view_years) * 4)))
     return base - 22 * max(0, math.log10(max(1, view_years) / scope))

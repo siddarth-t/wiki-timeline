@@ -1,0 +1,96 @@
+import unittest
+from unittest.mock import patch
+
+from wikitimeline import cache, chronologies, database, derive, live, server, sync, timescale
+
+
+class ChronologyTests(unittest.TestCase):
+    def setUp(self):
+        self.db = database.connect(":memory:")
+        self.addCleanup(self.db.close)
+
+    def test_pages_follow_visible_scale_and_do_not_replace_years(self):
+        pages = chronologies.sources_for_view
+        self.assertIn(chronologies.COSMOS, pages(-13787000000, 2026))
+        self.assertIn(chronologies.GALAXIES, pages(-13600000000, -13200000000))
+        self.assertIn(chronologies.CLUSTERS, pages(-9000000000, -6000000000))
+        self.assertEqual(set(pages(-190000000, -150000000)), {chronologies.EARTH, chronologies.LIFE})
+        self.assertIn(chronologies.PREHISTORY, pages(-6500, -4000))
+        self.assertIn(chronologies.ANCIENT, pages(-1800, -1500))
+        self.assertIn(chronologies.MEDIEVAL, pages(500, 1200))
+        self.assertLessEqual(len(pages(-13787000000, 2026)), 2)
+        self.assertEqual(pages(1901, 1910), [])
+        self.assertIn(chronologies.ANCIENT, pages(-799, -790))
+
+    def test_ages_ranges_and_historical_eras(self):
+        parse = chronologies.parse_dates
+        start, end = parse("4,560–4,550 Ma", chronologies.EARTH)
+        self.assertEqual(start.year, timescale.historical_year(1950 - 4560000000))
+        self.assertEqual(end.year - start.year, 10000000)
+        start, end = parse("100 BC – 100 AD", chronologies.ANCIENT)
+        self.assertEqual((start.year, end.year), (-100, 100))
+        self.assertEqual(parse("67.8 kya", chronologies.PREHISTORY)[0].year, -65851)
+        for invalid in ("0 BC", "200", "100–200 BC", "300 BC or 400 BC", "3200.4 BC", "2 Ma"):
+            self.assertIsNone(parse(invalid, chronologies.ANCIENT))
+        self.assertIsNone(parse("3.5 Ga", chronologies.PREHISTORY))
+
+    def test_cosmic_time_counts_forward_and_dates_remain_approximate(self):
+        text = """== Tabular summary ==
+|----
+| [[#Dark Ages|Dark Ages]]
+| {{nowrap|370 ka – 150 Ma?}}<br/>(uncertain)
+| 100
+| 10 K
+| The interval before the first stars.
+|}"""
+        chronologies.store(self.db, chronologies.COSMOS, 81, text)
+        derive.rebuild_derived(self.db, live.ignore)
+        row = self.db.execute("SELECT * FROM events").fetchone()
+        self.assertEqual(row["title"], "Dark Ages")
+        self.assertTrue(row["end_day"] > row["start_day"])
+        info = server.event_detail(self.db, {"id": [row["id"]]})
+        self.assertEqual(info["topics"], ["Space & astronomy"])
+        self.assertIn("c. 13.7866 billion years ago", info["date"])
+        self.assertIn("oldid=81", info["permanentUrl"])
+        self.assertIn("CC BY-SA", info["license"]["name"])
+
+    def test_bullet_and_table_parsing_skip_unresolved_dates(self):
+        text = """==Jurassic Period==
+* c. 170 Ma – [[Fossil]] record expands.<ref>citation</ref>
+* c. 120 ±3 Ma – Unclear uncertainty.
+* 50 Ma or earlier – Unclear timing.
+* 120 Ma – A second event.
+"""
+        events = list(chronologies.parse(chronologies.EARTH, 1, text))
+        self.assertEqual([e["title"] for e in events], ["Fossil record expands", "A second event"])
+        table = '|-\n| align="RIGHT" nowrap | 170 Ma\n| Fossil record expands.\n|}'
+        chronologies.store(self.db, chronologies.LIFE, 2, table)
+        chronologies.store(self.db, chronologies.EARTH, 1, text)
+        derive.rebuild_derived(self.db, live.ignore)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE duplicate_of IS NULL").fetchone()[0], 2)
+        self.assertEqual(len(server.event_detail(self.db, {"id": [events[0]["id"]]})["alsoDescribed"]), 1)
+
+    def test_modern_heading_does_not_leak_into_references(self):
+        text = "===[[1970]]===\n* [[April 11]]: A spacecraft launches.\n==References==\n* Another item"
+        events = list(chronologies.parse("Timeline of the 20th century", 30, text))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["start"], timescale.HistoricalDate(1970, 4, 11, 11))
+
+    def test_cached_pages_are_reused_syncable_and_evictable(self):
+        self.db.cache_fetch = True
+        fetcher = live.LiveFetcher(":memory:")
+        first, last = [timescale.days_from_gregorian(year, 1, 1) for year in (-2400, -2000)]
+        with patch.object(fetcher, "start"):
+            self.assertEqual(fetcher.request(self.db, first, last), 1)
+            self.assertEqual(fetcher.request(self.db, first, last), 1)
+            self.assertEqual(len(fetcher.jobs), 1)
+            page = fetcher.jobs.pop()["tile"]
+            self.assertEqual(page, chronologies.ANCIENT)
+            chronologies.store(self.db, page, 17, "* {{c.|2300}} BC: An early settlement.")
+            self.assertIn(("page", page, 17), sync.check_targets(self.db))
+            self.assertEqual(fetcher.request(self.db, first, last), 0)
+            with self.assertRaises(ValueError):
+                chronologies.store(self.db, page, 18, "#REDIRECT [[New title]]")
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 1)
+            self.assertEqual(cache.prune(self.db, 0), 1)
+            self.assertEqual(fetcher.request(self.db, first, last), 1)

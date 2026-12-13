@@ -2,7 +2,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import cache, database, derive, importer, timescale, wikimedia, yearpages
+from . import cache, chronologies, database, derive, importer, timescale, wikimedia, yearpages
 
 YEARS_PER_TILE = 10
 EARLIEST_YEAR_PAGE = -800
@@ -37,6 +37,8 @@ def tiles_for_view(start_day, end_day, last_year):
 
 
 def tile_titles(tile, last_year):
+    if isinstance(tile, str):
+        return [tile]
     years = range(max(tile, timescale.astronomical_year(EARLIEST_YEAR_PAGE)), min(tile + YEARS_PER_TILE - 1, last_year) + 1)
     return [yearpages.year_page_title(timescale.historical_year(year)) for year in years]
 
@@ -127,6 +129,7 @@ class LiveFetcher:
         last_year = current_year()
         with self.condition:
             tiles = tiles_for_view(start_day, end_day, last_year)
+            tiles.extend(chronologies.sources_for_view(year_at(start_day), year_at(end_day)))
             self.accessed.update({f"enwiki:{title}": time.time() for tile in tiles for title in tile_titles(tile, last_year)})
             busy = self.in_progress()
         pending = []
@@ -134,6 +137,10 @@ class LiveFetcher:
         for tile in tiles:
             if tile in busy:
                 pending.append(tile)
+                continue
+            if isinstance(tile, str):
+                if not connection.execute("SELECT 1 FROM sources WHERE source_key = ?", ("enwiki:" + tile,)).fetchone():
+                    new_jobs.append({"tile": tile, "stage": 0})
                 continue
             titles = tile_titles(tile, last_year)
             statuses = title_statuses(connection, titles)
@@ -143,7 +150,9 @@ class LiveFetcher:
                 new_jobs.append({"tile": tile, "stage": 0 if len(statuses) < len(titles) else 1})
         now = time.monotonic()
         with self.condition:
-            new_jobs = [job for job in new_jobs if now - self.failed_at.get(job["tile"], -RETRY_AFTER_SECONDS) >= RETRY_AFTER_SECONDS]
+            busy = self.in_progress()
+            new_jobs = [job for job in new_jobs if job["tile"] not in busy
+                        and now - self.failed_at.get(job["tile"], -RETRY_AFTER_SECONDS) >= RETRY_AFTER_SECONDS]
             for tile in reversed(pending):
                 queued = next((job for job in self.jobs if job["tile"] == tile), None)
                 if queued:
@@ -154,7 +163,7 @@ class LiveFetcher:
             if self.jobs:
                 self.start()
                 self.condition.notify()
-            return len(pending) + len(new_jobs)
+            return len(set(tiles) & self.in_progress())
 
     def start(self):
         if self.thread is None:
@@ -178,15 +187,25 @@ class LiveFetcher:
         while True:
             job = self.next_job()
             titles = tile_titles(job["tile"], current_year())
-            label = f"{titles[0]} to {titles[-1]}"
+            timeline = isinstance(job["tile"], str)
+            label = titles[0] if timeline else f"{titles[0]} to {titles[-1]}"
             try:
-                more = self.stages[job["stage"]](client, connection, titles, job)
-                if job["stage"] == 0:
-                    self.log(f"Fetched {label} from Wikipedia ({job.get('stored', 0)} year pages)")
-                job["stage"] += 1
-                done = not more or job["stage"] >= len(self.stages)
-                if done and job["stage"] > 1:
-                    self.log(f"Linked {label} to Wikidata")
+                if timeline:
+                    page = wikimedia.fetch_page_wikitext(client, titles).get(label)
+                    if not page:
+                        raise ValueError("Missing timeline page")
+                    count = chronologies.store(connection, label, *page)
+                    derive.rebuild_derived(connection, ignore)
+                    self.log(f"Fetched {label} from Wikipedia ({count} entries)")
+                    done = True
+                else:
+                    more = self.stages[job["stage"]](client, connection, titles, job)
+                    if job["stage"] == 0:
+                        self.log(f"Fetched {label} from Wikipedia ({job.get('stored', 0)} year pages)")
+                    job["stage"] += 1
+                    done = not more or job["stage"] >= len(self.stages)
+                    if done and job["stage"] > 1:
+                        self.log(f"Linked {label} to Wikidata")
             except Exception as error:
                 self.log(f"Could not fetch {label}: {error}; will retry later")
                 done = None

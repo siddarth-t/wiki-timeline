@@ -8,7 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import database, derive, live, milestones, ranking, sync, timescale
+from . import chronologies, database, derive, live, milestones, ranking, sync, timescale
 from .classify import PERIOD_TOPICS, TOPIC_ORDER
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
@@ -103,6 +103,8 @@ def build_filters(connection, params):
 
 
 def date_label(row):
+    if row["kind"] == "timeline_entry":
+        return chronologies.date_label(row)
     milestone = milestones.catalog().get(row["id"])
     if milestone:
         return milestone["date"]
@@ -153,19 +155,33 @@ def events_in_view(connection, params):
     visible_years = (visible_end - visible_start) / ranking.DAYS_PER_YEAR
     focused = any(text_param(params, key) for key in ("topic", "person", "parent", "period"))
     explicit_subject = any(text_param(params, key) for key in ("person", "parent", "period"))
-    cluster_recent = visible_years >= ranking.CLUSTER_YEARS and not focused
-    connection.create_function("visible_at_scale", 4, lambda *values: ranking.visible_at_scale(
-        *values, visible_years, explicit_subject,
-    ), deterministic=True)
+    detail = int(min(4, max(0, number_param(params, "detail", 2))))
+    cluster_recent = visible_years >= ranking.CLUSTER_YEARS * ranking.DETAIL_FACTORS[detail] and not focused
+
+    def view_score(base, kind, title, description, year, source, days, depth):
+        duration = days / ranking.DAYS_PER_YEAR
+        if not ranking.visible_at_scale(kind, description, year, source, visible_years, explicit_subject,
+                                        title, base, duration, depth, detail):
+            return None
+        return ranking.score(base, kind, title, description, year, source, visible_years, focused, duration, depth)
+
     connection.create_function("calendar_container", 2, ranking.calendar_container, deterministic=True)
-    connection.create_function("view_score", 7, lambda *values: ranking.score(
-        *values[:6], visible_years, focused, duration_years=values[6] / ranking.DAYS_PER_YEAR,
-    ), deterministic=True)
-    rank_score = "view_score(e.base_score, e.kind, e.title, e.description, e.start_year, e.source_key, CASE WHEN e.is_span THEN e.end_day - e.start_day ELSE 0 END)"
+    connection.create_function("view_score", 8, view_score, deterministic=True)
+    rank_score = """view_score(e.base_score, e.kind, e.title, e.description, e.start_year, e.source_key,
+        CASE WHEN e.is_span THEN e.end_day - e.start_day ELSE 0 END,
+        CASE WHEN e.subject_qid IS NOT NULL THEN COALESCE(
+            (SELECT MAX(depth) FROM event_parents WHERE event_id = e.id AND via = 'part of'), 0) ELSE 0 END)"""
     minimum_span = max(1, int((visible_end - visible_start) * 0.012))
     where, bonus, arguments = build_filters(connection, params)
     event_where = where + " AND NOT calendar_container(e.title, e.kind)"
-    event_where += " AND visible_at_scale(e.kind, e.description, e.start_year, e.source_key)"
+    if not explicit_subject and visible_years > 400 * ranking.DETAIL_FACTORS[detail]:
+        event_where += " AND e.kind != 'year_entry' AND e.kind NOT IN ('award', 'marriage', 'took_office', 'left_office', 'birth', 'death')"
+    if not explicit_subject and visible_years <= live.WIDEST_VIEW_YEARS:
+        event_where += """ AND (e.kind != 'timeline_entry' OR e.start_year < -800 OR NOT EXISTS (
+            SELECT 1 FROM sources s WHERE s.source_key = 'enwiki:' || CASE
+            WHEN e.start_year < 0 THEN -e.start_year || ' BC'
+            WHEN e.start_year < 100 THEN 'AD ' || e.start_year ELSE e.start_year END
+            AND s.event_count > 0))"""
     if cluster_recent:
         event_where += f" AND e.start_year < {ranking.RECENT_YEAR}"
     arguments.update({
@@ -175,10 +191,13 @@ def events_in_view(connection, params):
         "bucket_origin": BUCKET_ORIGIN_DAY,
         "per_bucket": per_bucket,
         "minimum_span": minimum_span,
+        "visible_start": visible_start, "visible_end": visible_end,
+        "repeat_penalty": 0 if explicit_subject else 12,
     })
     point_sql = f"""
         WITH candidates AS (
-            SELECT {SUMMARY_COLUMNS}, {rank_score} + {bonus} AS rank_score,
+            SELECT {SUMMARY_COLUMNS}, {rank_score} + {bonus} AS raw_score,
+                   COALESCE(e.subject_qid, e.primary_qid, e.id) AS subject,
                    (e.start_day - :bucket_origin) / :bucket_days AS bucket,
                    (e.start_day - :bucket_origin) / MAX(1, :bucket_days / 4) AS sub_bucket
             FROM events e
@@ -186,8 +205,13 @@ def events_in_view(connection, params):
               AND e.start_day BETWEEN :view_start AND :view_end
               AND (e.is_span = 0 OR e.end_day - e.start_day < :minimum_span)
               {event_where}
+        ), varied AS (
+            SELECT *, raw_score - :repeat_penalty * MIN(3, ROW_NUMBER() OVER (
+                PARTITION BY subject, kind, start_day BETWEEN :visible_start AND :visible_end
+                ORDER BY raw_score DESC, id) - 1) AS rank_score
+            FROM candidates WHERE raw_score IS NOT NULL
         ), spread AS (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY sub_bucket ORDER BY rank_score DESC, id) AS sub_rank FROM candidates
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY sub_bucket ORDER BY rank_score DESC, id) AS sub_rank FROM varied
         )
         SELECT * FROM (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY sub_rank, rank_score DESC, id) AS bucket_rank FROM spread
@@ -201,6 +225,7 @@ def events_in_view(connection, params):
           AND e.start_day <= :view_end AND e.end_day >= :view_start
           AND e.end_day - e.start_day >= :minimum_span
           {event_where}
+          AND rank_score IS NOT NULL
         ORDER BY rank_score DESC, e.id
         LIMIT {MAX_SPANS}
     """
