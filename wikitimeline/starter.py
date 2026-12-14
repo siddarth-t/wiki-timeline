@@ -2,15 +2,25 @@ import gzip
 import json
 from pathlib import Path
 
-from . import database, derive, milestones
+from . import database, derive, milestones, wikimedia
 
 STARTER_PATH = Path(__file__).resolve().parent.parent / "data" / "starter.json.gz"
 EXPORTED_TABLES = ["events", "event_links", "entities", "class_labels", "wiki_titles", "sources", "settings"]
 CLEARED_TABLES = EXPORTED_TABLES + ["event_people", "event_topics", "event_parents", "source_documents", "sync_runs", "sync_queue", "live_cache"]
 
+ATTRIBUTION = {
+    "licenses": wikimedia.LICENSES,
+    "events": (
+        "Use description_license for the text and titles of Wikimedia events. Credit Wikipedia contributors "
+        "by linking source_url (article and author history) and article_url (revision). Keep the license link "
+        "and change notice, including for merged entries. Share adapted Wikipedia text under CC BY-SA 4.0. "
+        "Wikidata structured data is CC0. Milestones are original summaries with references in source_url."
+    ),
+}
+
 
 def export_starter(connection, path=STARTER_PATH):
-    payload = {"format": 1, "created_at": database.utc_now(), "tables": {}}
+    payload = {"format": 1, "created_at": database.utc_now(), "attribution": ATTRIBUTION, "tables": {}}
     for table in EXPORTED_TABLES:
         cursor = connection.execute(f"SELECT * FROM {table} ORDER BY 1")
         columns = [description[0] for description in cursor.description]

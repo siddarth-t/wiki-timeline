@@ -48,11 +48,13 @@ Named periods appear above the event area. Overlapping periods occupy separate r
 
 The bundled catalog is a selected set of chronologies, not exhaustive coverage of every region or scholarly interpretation. Its boundaries are approximate, and sources sometimes use different dates for similarly named periods. Sources:
 
-- Geological names and numerical boundaries: [International Commission on Stratigraphy, chart 2026/06](https://stratigraphy.org/chart/), © ICS, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Numerical uncertainties and stage-level subdivisions are omitted. Geological Ma boundaries are mapped to day numbers relative to 1950; the present-day boundary follows the current year.
+- Geological names and numerical boundaries: [International Chronostratigraphic Chart, 2026/06](https://stratigraphy.org/ICSchart/ChronostratChart2026-06.pdf), © International Commission on Stratigraphy, 2026. [Chart data](https://github.com/i-c-stratigraphy/chart) licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cohen, K.M., Harper, D.A.T., Gibbard, P.L. & Car, N. (2025, updated). *The ICS international chronostratigraphic chart this decade*. Episodes 48, 105–115. Numerical uncertainties and stage-level subdivisions are omitted. Geological Ma boundaries are mapped to day numbers relative to 1950; the present-day boundary follows the current year.
 - England: [Historic England's full archaeological and cultural period lists](https://historicengland.org.uk/listing/the-list/historic-periods). The detailed list is used where introductory ranges differ.
 - China and Japan: The Metropolitan Museum of Art's [China chronology](https://www.metmuseum.org/it/toah/hd/chem/hd_chem.htm), [Japan chronology](https://www.metmuseum.org/es/toah/hd/jaru/hd_jaru.htm), and [Neolithic China](https://www.metmuseum.org/de/essays/neolithic-period-in-china). Dates follow these named sources, including their conventions for dynastic transitions; Japan's catalog currently stops at Showa.
 - Western and central European archaeology: [The Met's regional chronology](https://www.metmuseum.org/toah/ht/04/euw.html).
 - Selected European eras and civilizations/empires: the project's existing Wikidata records (CC0), with item links retained in the period catalog.
+
+The historical dates were cross-checked against [PeriodO](https://perio.do/en/) ([public domain](https://perio.do/license/)), including Historic England Periods, CHGIS and Japanese and European chronologies. Boundaries follow the sources above where conventions differ. For example, The Met dates the Edo period from 1615, while [another chronology](https://n2t.net/ark:/99152/p09g7562t74) uses 1603.
 
 The catalog and its overlap rules live in `web/periods.js`; adding a period requires a source, region, and date bounds. It does not modify imported events or the starter database.
 
@@ -115,7 +117,7 @@ py timeline.py stats
 
 ### Wikimedia requests
 
-The client spaces requests 6.5 seconds apart by default. Setting `WIKITIMELINE_USER_AGENT` changes that interval to 0.35 seconds. Use a contact URL or email address that identifies your installation; a custom User-Agent does not guarantee a particular server quota or import speed.
+The default User-Agent links to the project and its maintainer. For a public deployment, set `WIKITIMELINE_USER_AGENT` to include your own contact URL following [Wikimedia’s policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy). The client spaces requests 6.5 seconds apart by default. Setting `WIKITIMELINE_USER_AGENT` changes that interval to 0.35 seconds. A custom User-Agent does not guarantee a particular server quota or import speed.
 
 In PowerShell:
 
@@ -180,7 +182,7 @@ Server settings:
 | `PORT` | `8000` | Port to listen on |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Interface to listen on. Use `0.0.0.0` on a server. |
 | `WIKITIMELINE_DATABASE` | `data/wikitimeline.db` (`/data/wikitimeline.db` in Docker) | Where the database lives. Point it at persistent storage. |
-| `WIKITIMELINE_USER_AGENT` | anonymous | User-Agent for Wikimedia requests. Once the site is public, its URL makes a good contact (for example `WikiTimeline/0.1 (https://your-site.example)`). |
+| `WIKITIMELINE_USER_AGENT` | Project and maintainer URLs | Identify your installation to Wikimedia, e.g. `WikiTimeline/0.1 (https://your-site.example)`. |
 
 On first start, if the database is empty, the server loads the bundled starter dataset, so a fresh deploy shows a populated timeline immediately.
 
@@ -213,9 +215,9 @@ The database is opened read-only for every web request, so the site keeps servin
 
 The bundled starter dataset was built with `py timeline.py build-starter --force` and contains:
 
-- **5,150 events** (plus 139 Wikipedia entries merged into matching Wikidata events), from **13.787 billion years ago** (the Big Bang) to **2023**.
-- **1,951 entries from 10 English Wikipedia year pages:** 44 BC, 1066, 1939, 1940, 1941, 1942, 1943, 1944, 1945 and 1969. Six entries were skipped because their dates could not be resolved with confidence.
-- **About 3,200 events from 878 Wikidata items:**
+- **5,289 stored records** (5,150 distinct events after 139 merges in the snapshot), from **13.787 billion years ago** (the Big Bang) to **2023**.
+- **2,123 entries from 10 English Wikipedia year pages:** 44 BC, 1066, 1939, 1940, 1941, 1942, 1943, 1944, 1945 and 1969. Six entries were skipped because their dates could not be resolved with confidence.
+- **3,166 events from 878 Wikidata items:**
   - 74 hand-picked anchors across all of time: the Big Bang, recombination, the formation of Earth and the Moon, the geologic eons, eras and periods, mass extinctions, the Neolithic Revolution, the Bronze and Iron Ages, ancient empires and dynasties, the Middle Ages and Renaissance, major wars and revolutions, the Moon landing, the fall of the Berlin Wall, September 11 and COVID-19.
   - 704 items that are part of World War II (battles, campaigns, operations and theatres selected with a minimum of 8 Wikimedia sitelinks).
   - The 100 most widely covered people linked from those events, with their births, deaths, offices, marriages and awards.
@@ -344,11 +346,18 @@ Topics come from fixed keyword rules applied to the English labels of each item'
 
 The **Go to a period…** button opens a searchable panel with date ranges, grouped by geological level or region. It respects the current organization and region selections.
 
-## Attribution and licenses
+## License and attribution
 
-- **Wikidata** data is available under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Every Wikidata event links to its item.
-- **Wikipedia** text from year pages and timelines is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). WikiTimeline reuses entry text after removing wiki markup. Each such event shows the page it came from, the exact revision used, a link to the page history (the list of authors), and the license. If you redistribute the database or the starter file, the Wikipedia-derived text in it stays under CC BY-SA 4.0 with the same attribution.
-- WikiTimeline is an independent project. It is not affiliated with or endorsed by the Wikimedia Foundation, and it does not use Wikipedia or Wikidata logos or branding.
+WikiTimeline’s original software and documentation are available under the [MIT License](LICENSE), © 2026 siddarth-t. Third-party content retains its own terms.
+
+- **Wikidata** structured data is available under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Each Wikidata event links to its item.
+- **English Wikipedia** text and adapted titles from year pages and timelines are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). WikiTimeline removes wiki markup, extracts dates and sometimes shortens or rewrites titles. When sharing this text, credit the contributors through the article links, preserve the license and change notices, and share adaptations under CC BY-SA 4.0.
+- **Geological boundaries** are adapted from the International Commission on Stratigraphy’s [CC BY 4.0 data](https://github.com/i-c-stratigraphy/chart). See [period sources and changes](#organizing-by-periods) for the full attribution and other historical references.
+- **Milestones** are original factual summaries. [The catalog](data/milestones.json) identifies each reference. Rights in the linked material remain with its respective owners.
+
+Starter files include an `attribution` section. When redistributing a snapshot or database, keep the source and license fields with the records, including merged entries. For Wikipedia events, `source_url` links to the article and its author history, `article_url` identifies the exact revision and `description_license` covers both the text and adapted title.
+
+WikiTimeline is an independent project. It is not affiliated with or endorsed by the Wikimedia Foundation, and it does not use Wikipedia or Wikidata logos or branding.
 
 ## Tests
 

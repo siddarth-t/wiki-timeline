@@ -10,7 +10,15 @@ import urllib.request
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 ENGLISH_WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 WIKIDATA_SPARQL = "https://query.wikidata.org/sparql"
-DEFAULT_USER_AGENT = "WikiTimeline/0.1 (self-hosted history timeline)"
+LICENSES = {
+    "CC0-1.0": {"name": "Wikidata, CC0 1.0", "url": "https://creativecommons.org/publicdomain/zero/1.0/"},
+    "CC-BY-SA-4.0": {
+        "name": "Wikipedia, CC BY-SA 4.0",
+        "url": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "changes": "Adapted from Wikipedia. Wiki markup removed, dates extracted and some titles shortened or rewritten.",
+    },
+}
+DEFAULT_USER_AGENT = "WikiTimeline/0.1 (https://github.com/siddarth-t/wiki-timeline; https://github.com/siddarth-t)"
 ANONYMOUS_PAUSE_SECONDS = 6.5
 IDENTIFIED_PAUSE_SECONDS = 0.35
 RATE_LIMIT_WAIT_SECONDS = 65

@@ -53,6 +53,11 @@ class ChronologyTests(unittest.TestCase):
         self.assertIn("c. 13.7866 billion years ago", info["date"])
         self.assertIn("oldid=81", info["permanentUrl"])
         self.assertIn("CC BY-SA", info["license"]["name"])
+        self.assertEqual(info["authorsUrl"], "https://en.wikipedia.org/wiki/Chronology_of_the_universe?action=history")
+        self.assertIn("shortened", info["license"]["changes"])
+        view = server.events_in_view(self.db, {"start": [str(row["start_day"])], "end": [str(row["end_day"])]})
+        for key in ("sourceName", "sourceUrl", "authorsUrl", "revision", "permanentUrl", "license"):
+            self.assertEqual(view["spans"][0][key], info[key])
 
     def test_bullet_and_table_parsing_skip_unresolved_dates(self):
         text = """==Jurassic Period==
@@ -68,7 +73,11 @@ class ChronologyTests(unittest.TestCase):
         chronologies.store(self.db, chronologies.EARTH, 1, text)
         derive.rebuild_derived(self.db, live.ignore)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE duplicate_of IS NULL").fetchone()[0], 2)
-        self.assertEqual(len(server.event_detail(self.db, {"id": [events[0]["id"]]})["alsoDescribed"]), 1)
+        detail = server.event_detail(self.db, {"id": [events[0]["id"]]})
+        duplicate, = detail["alsoDescribed"]
+        self.assertEqual(duplicate["changes"], detail["license"]["changes"])
+        self.assertEqual(duplicate["licenseUrl"], detail["license"]["url"])
+        self.assertEqual(duplicate["authorsUrl"], "https://en.wikipedia.org/wiki/Timeline_of_life?action=history")
 
     def test_modern_heading_does_not_leak_into_references(self):
         text = "===[[1970]]===\n* [[April 11]]: A spacecraft launches.\n==References==\n* Another item"

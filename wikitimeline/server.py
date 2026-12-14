@@ -8,18 +8,13 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import chronologies, database, derive, live, milestones, ranking, sync, timescale
+from . import chronologies, database, derive, live, milestones, ranking, sync, timescale, wikimedia
 from .classify import PERIOD_TOPICS, TOPIC_ORDER
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 MAX_BUCKETS = 80
 MAX_PER_BUCKET = 20
 MAX_SPANS = 60
-LICENSE_LINKS = {
-    "CC0-1.0": ("Wikidata, CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/"),
-    "CC-BY-SA-4.0": ("Wikipedia, CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/"),
-}
-
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -113,6 +108,18 @@ def date_label(row):
     return timescale.format_range(start, end)
 
 
+def event_attribution(row):
+    wikipedia = row["source_key"].startswith("enwiki:")
+    return {
+        "sourceName": source_name(row),
+        "sourceUrl": row["source_url"],
+        "revision": row["source_revision"],
+        "permanentUrl": row["article_url"] if wikipedia else None,
+        "authorsUrl": row["source_url"].split("#")[0] + "?action=history" if wikipedia and row["source_url"] else None,
+        "license": wikimedia.LICENSES.get(row["description_license"], {"name": "", "url": ""}),
+    }
+
+
 def summarize(row):
     return {
         "id": row["id"],
@@ -124,11 +131,13 @@ def summarize(row):
         "topic": row["primary_topic"],
         "score": round(row["rank_score"], 2),
         "date": date_label(row),
+        **event_attribution(row),
     }
 
 
 SUMMARY_COLUMNS = (
     "e.id, e.title, e.kind, e.is_span, e.start_day, e.end_day, e.primary_topic, e.calendar, "
+    "e.source_key, e.subject_qid, e.source_url, e.article_url, e.source_revision, e.description_license, "
     "e.start_year, e.start_month, e.start_dom, e.start_precision, e.end_year, e.end_month, e.end_dom, e.end_precision"
 )
 
@@ -420,6 +429,7 @@ def event_detail(connection, params):
     )]
     also_described = []
     for duplicate in connection.execute("SELECT * FROM events WHERE duplicate_of = ?", (event_id,)):
+        credit = event_attribution(duplicate)
         also_described.append({
             "id": duplicate["id"],
             "text": (duplicate["description"] or duplicate["title"]) if duplicate["source_key"].startswith("enwiki:") else duplicate["title"],
@@ -427,14 +437,14 @@ def event_detail(connection, params):
             "source": duplicate["source_url"],
             "permanent": duplicate["article_url"],
             "page": duplicate["source_key"].split(":", 1)[1],
-            "sourceName": source_name(duplicate),
+            "sourceName": credit["sourceName"],
+            "authorsUrl": credit["authorsUrl"],
+            "changes": credit["license"].get("changes"),
             "revision": duplicate["source_revision"],
             "license": duplicate["description_license"] or "",
-            "licenseUrl": LICENSE_LINKS.get(duplicate["description_license"] or "", ("", ""))[1],
+            "licenseUrl": credit["license"]["url"],
         })
     subject = entity_link(entity(row["subject_qid"])) if row["subject_qid"] else None
-    license_name, license_url = LICENSE_LINKS.get(row["description_license"], ("", ""))
-    is_year_entry = row["source_key"].startswith("enwiki:")
     return {
         "id": row["id"],
         "title": row["title"],
@@ -444,13 +454,9 @@ def event_detail(connection, params):
         "end": row["end_day"],
         "kind": row["kind"],
         "description": row["description"],
-        "license": {"name": license_name, "url": license_url},
-        "sourceName": source_name(row),
-        "sourceUrl": row["source_url"],
-        "permanentUrl": row["article_url"] if is_year_entry else None,
-        "articleUrl": None if is_year_entry else row["article_url"],
+        **event_attribution(row),
+        "articleUrl": None if row["source_key"].startswith("enwiki:") else row["article_url"],
         "section": row["source_section"],
-        "revision": row["source_revision"],
         "subject": subject,
         "people": people,
         "parents": parents,
@@ -537,7 +543,8 @@ def facets(connection, params):
         })
     topic_placeholders = ", ".join("?" for _ in PERIOD_TOPICS)
     periods = [
-        {"type": "period", "value": row["id"], "label": row["title"], "detail": date_label(row), "start": row["start_day"], "end": row["end_day"]}
+        {"type": "period", "value": row["id"], "label": row["title"], "detail": date_label(row),
+         "start": row["start_day"], "end": row["end_day"], **event_attribution(row)}
         for row in connection.execute(
             f"""SELECT {SUMMARY_COLUMNS}, e.base_score AS rank_score FROM events e
                 WHERE e.is_span = 1 AND e.duplicate_of IS NULL AND e.title LIKE ? ESCAPE '\\'

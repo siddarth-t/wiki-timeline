@@ -19,7 +19,7 @@ const Periods = (() => {
     items.push({ id: slug(label), label, mode: "geological", region: "Global", rank, parent: parent && slug(parent), start: maDay(older), end: maDay(younger), range: `${older}–${younger} Ma`, source: sources.ics });
   }
 
-  // Numerical boundaries adapted from the ICS 2026/06 chart (CC BY 4.0); uncertainties omitted.
+  // Boundaries adapted from the ICS 2026/06 chart, © International Commission on Stratigraphy, 2026 (CC BY 4.0).
   [
     ["Hadean",4567,4031], ["Archean",4031,2500], ["Proterozoic",2500,538.8], ["Phanerozoic",538.8,0],
   ].forEach((row) => geological(...row, 0));

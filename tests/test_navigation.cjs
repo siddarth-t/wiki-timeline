@@ -29,12 +29,27 @@ function load() {
   vm.createContext(context);
   const root = path.resolve(__dirname, "../web");
   for (const file of ["calendar.js", "periods.js", "app.js"]) {
-    const code = fs.readFileSync(path.join(root, file), "utf8").replace("  start();", "  globalThis.app = { state, elements, attachOverviewHandlers, clampView, resizeViewEdge, renderOverview, setView, readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, animateMarker, retireElement, reuseElement, elementCache }; ");
+    const code = fs.readFileSync(path.join(root, file), "utf8").replace("  start();", "  globalThis.app = { state, elements, renderDetail, attachOverviewHandlers, clampView, resizeViewEdge, renderOverview, setView, readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, animateMarker, retireElement, reuseElement, elementCache }; ");
     vm.runInContext(code, context);
   }
   vm.runInContext("globalThis.periods = Periods;", context);
   return context;
 }
+
+test("merged Wikipedia text keeps the author link, revision, license and changes", () => {
+  const { app } = load();
+  const html = app.renderDetail({
+    title: "Test", date: "1970", license: { name: "" }, parents: [], people: [], topics: [], related: [],
+    alsoDescribed: [{
+      text: "Alternate text", sourceName: "Wikipedia: 1970", source: "https://en.wikipedia.org/wiki/1970",
+      permanent: "https://en.wikipedia.org/w/index.php?oldid=10", revision: 10,
+      authorsUrl: "https://en.wikipedia.org/wiki/1970?action=history",
+      license: "CC-BY-SA-4.0", licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+      changes: "Wiki markup removed.",
+    }],
+  });
+  for (const text of ["action=history", "oldid=10", "by-sa/4.0/", "Wiki markup removed."]) assert.ok(html.includes(text));
+});
 
 test("period catalog has valid sources, dates, and nested geological boundaries", () => {
   const { periods } = load();

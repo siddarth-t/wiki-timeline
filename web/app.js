@@ -1362,7 +1362,7 @@
     }
     if (detail.license.name) {
       const attribution = detail.permanentUrl
-        ? `Text from the English Wikipedia article <a href="${escapeHtml(detail.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(detail.sourceName.replace("Wikipedia: ", ""))}</a> (<a href="${escapeHtml(detail.permanentUrl)}" target="_blank" rel="noopener">revision ${escapeHtml(detail.revision)}</a>, <a href="${escapeHtml(detail.sourceUrl.split("#")[0])}?action=history" target="_blank" rel="noopener">authors</a>), licensed <a href="${escapeHtml(detail.license.url)}" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Adapted from the source with wiki markup removed.`
+        ? `Text from the English Wikipedia article <a href="${escapeHtml(detail.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(detail.sourceName.replace("Wikipedia: ", ""))}</a> (<a href="${escapeHtml(detail.permanentUrl)}" target="_blank" rel="noopener">revision ${escapeHtml(detail.revision)}</a>, <a href="${escapeHtml(detail.authorsUrl)}" target="_blank" rel="noopener">authors</a>), licensed <a href="${escapeHtml(detail.license.url)}" target="_blank" rel="noopener">CC BY-SA 4.0</a>. ${escapeHtml(detail.license.changes)}`
         : `Description and dates from <a href="${escapeHtml(detail.sourceUrl)}" target="_blank" rel="noopener">Wikidata</a>, <a href="${escapeHtml(detail.license.url)}" target="_blank" rel="noopener">CC0</a>.`;
       sections.push(`<p class="detail-license">${attribution}</p>`);
     }
@@ -1395,8 +1395,9 @@
       const notes = detail.alsoDescribed.map((item) => {
         const revision = item.sourceName.startsWith("Wikipedia:") && item.permanent
           ? ` (<a href="${escapeHtml(item.permanent)}" target="_blank" rel="noopener">revision ${escapeHtml(item.revision)}</a>)` : "";
+        const authors = item.authorsUrl ? `, <a href="${escapeHtml(item.authorsUrl)}" target="_blank" rel="noopener">authors</a>` : "";
         const license = item.licenseUrl ? `, <a href="${escapeHtml(item.licenseUrl)}" target="_blank" rel="noopener">${escapeHtml(item.license)}</a>` : "";
-        return `<div class="also-described">${escapeHtml(item.text)}<br><small>Also recorded on <a href="${escapeHtml(item.source)}" target="_blank" rel="noopener">${escapeHtml(item.sourceName)}</a>${revision}${license}. Matched by event and date.</small></div>`;
+        return `<div class="also-described">${escapeHtml(item.text)}<br><small>Also recorded on <a href="${escapeHtml(item.source)}" target="_blank" rel="noopener">${escapeHtml(item.sourceName)}</a>${revision}${authors}${license}. ${item.changes ? escapeHtml(item.changes) : "Matched by event and date."}</small></div>`;
       }).join("");
       sections.push(`<div class="detail-section"><h3>Also described</h3>${notes}</div>`);
     }

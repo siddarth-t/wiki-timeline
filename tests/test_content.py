@@ -1,3 +1,5 @@
+import gzip
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -149,6 +151,20 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(detail['alsoDescribed'][0]['sourceName'], 'US National Park Service')
         self.assertEqual(detail['alsoDescribed'][0]['license'], '')
         self.assertIsNone(self.connection.execute('SELECT duplicate_of FROM events WHERE id = ?', (unrelated,)).fetchone()[0])
+
+    def test_export_and_bundled_snapshot_include_reuse_terms(self):
+        snapshot = Path(self.directory.name) / 'starter.gz'
+        starter.export_starter(self.connection, snapshot)
+        for path in (snapshot, starter.STARTER_PATH):
+            with gzip.open(path, 'rt', encoding='utf-8') as handle:
+                payload = json.load(handle)
+            attribution = payload['attribution']
+            self.assertEqual(attribution, starter.ATTRIBUTION)
+            self.assertIn('source_url', attribution['events'])
+            licenses = attribution['licenses']
+            self.assertIn('by-sa/4.0', licenses['CC-BY-SA-4.0']['url'])
+            self.assertIn('markup', licenses['CC-BY-SA-4.0']['changes'])
+            self.assertIn('publicdomain/zero', licenses['CC0-1.0']['url'])
 
     def test_starter_reload_clears_ownership_and_includes_milestones(self):
         self.connection.cache_fetch = True
