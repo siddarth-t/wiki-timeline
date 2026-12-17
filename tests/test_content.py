@@ -111,6 +111,20 @@ class ContentTests(unittest.TestCase):
             self.assertEqual(fetcher.request(self.connection, start, end), 1)
         self.assertEqual(fetcher.jobs[0]['stage'], 0)
 
+    def test_fresh_online_start_keeps_anchors_and_builds_on_demand(self):
+        args = timeline.build_parser().parse_args(['--database', str(self.path), 'serve'])
+        with patch.object(server, 'serve'):
+            timeline.command_serve(args)
+        info = server.meta(self.connection)
+        self.assertGreater(info["totalEvents"], len(milestones.catalog()))
+        self.assertLessEqual(info["wikidataItems"], len(timeline.STARTER_ITEMS))
+        self.assertEqual(info["yearPages"], [])
+        self.assertFalse(self.connection.execute("SELECT 1 FROM event_links WHERE event_id NOT IN (SELECT id FROM events)").fetchone())
+        self.store('enwiki:1900')
+        with patch.object(server, 'serve'):
+            timeline.command_serve(args)
+        self.assertIn("1900", server.meta(self.connection)["yearPages"])
+
     def test_online_start_applies_a_lower_cache_budget(self):
         self.connection.cache_fetch = True
         self.store('enwiki:1900')
@@ -129,7 +143,7 @@ class ContentTests(unittest.TestCase):
         derive.rebuild_derived(self.connection, lambda _: None)
         self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM events WHERE kind = 'milestone'").fetchone()[0], len(milestones.catalog()))
         self.assertLess(milestones.PATH.stat().st_size, 25000)
-        self.assertEqual(len(milestones.catalog()), 48)
+        self.assertEqual(len(milestones.catalog()), 53)
         for event_id, item in milestones.catalog().items():
             self.assertGreater(item['scope_years'], 0)
             detail = server.event_detail(self.connection, {'id': [event_id]})

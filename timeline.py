@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from wikitimeline import cache, database, derive, importer, milestones, server, starter, sync, wikimedia
+from wikitimeline import cache, chronologies, database, derive, importer, milestones, server, starter, sync, wikimedia
 
 STARTER_YEAR_PAGES = ["44 BC", "1066", "1939", "1940", "1941", "1942", "1943", "1944", "1945", "1969"]
 STARTER_PART_OF = ["Q362"]
@@ -33,8 +33,7 @@ def command_serve(arguments):
     connection = open_database(arguments)
     if starter.database_is_empty(connection):
         if starter.STARTER_PATH.exists():
-            print("The database is empty, so the starter dataset is being loaded first")
-            starter.load_starter(connection)
+            starter.load_starter(connection, anchors=None if arguments.offline else STARTER_ITEMS)
         else:
             print("The database is empty and no starter dataset was found; run the import command first")
     updated = milestones.load(connection)
@@ -47,6 +46,7 @@ def command_serve(arguments):
     server.serve(
         arguments.database or database.DEFAULT_DATABASE_PATH, arguments.host, arguments.port, arguments.quiet,
         live_fetching=not arguments.offline, cache_bytes=arguments.cache_mb * 1024 * 1024,
+        open_browser=arguments.open,
     )
 
 
@@ -64,24 +64,35 @@ def command_import(arguments):
     connection = open_database(arguments)
     connection.pin_imports = True
     year_titles = importer.parse_year_argument(arguments.years or [])
+    titles = list(year_titles)
+    if arguments.timelines:
+        titles.extend(chronologies.SOURCES)
+    if not (titles or arguments.items or arguments.parts_of):
+        print("Nothing to import. Pass --timelines, --years, --items, or --parts-of.")
+        return 1
     with connection:
         connection.executemany("DELETE FROM live_cache WHERE table_name = 'sources' AND record_key = ?",
-                               [(f"enwiki:{title}",) for title in year_titles])
-    if not (year_titles or arguments.items or arguments.parts_of):
-        print("Nothing to import. Pass --years, --items, or --parts-of.")
-        return 1
+                               [(f"enwiki:{title}",) for title in titles])
     client = wikimedia.WikimediaClient()
-    importer.run_import(
-        connection,
-        client,
-        year_titles=year_titles,
-        item_qids=[item.upper() for item in arguments.items or []],
-        part_of_qids=[item.upper() for item in arguments.parts_of or []],
-        min_part_sitelinks=arguments.min_part_sitelinks,
-        people_min_sitelinks=arguments.people_min_sitelinks,
-        max_people=arguments.max_people,
-        refresh=arguments.refresh,
-    )
+    if arguments.timelines:
+        if starter.database_is_empty(connection) and starter.STARTER_PATH.exists():
+            starter.load_starter(connection)
+        milestones.load(connection)
+        chronologies.import_timelines(connection, client, arguments.refresh)
+    if year_titles or arguments.items or arguments.parts_of:
+        importer.run_import(
+            connection,
+            client,
+            year_titles=year_titles,
+            item_qids=[item.upper() for item in arguments.items or []],
+            part_of_qids=[item.upper() for item in arguments.parts_of or []],
+            min_part_sitelinks=arguments.min_part_sitelinks,
+            people_min_sitelinks=arguments.people_min_sitelinks,
+            max_people=arguments.max_people,
+            refresh=arguments.refresh,
+        )
+    else:
+        derive.rebuild_derived(connection)
     print(f"Made {client.request_count} requests to Wikimedia")
     print_stats(connection)
     return 0
@@ -153,7 +164,7 @@ def print_stats(connection):
     print(f"Events: {payload['totalEvents']} ({payload['mergedDuplicates']} more merged as duplicates)")
     if payload["first"] and payload["last"]:
         print(f"Covering: {payload['first']['label']} to {payload['last']['label']}")
-    print(f"Wikidata items: {payload['wikidataItems']}; Wikipedia year pages: {', '.join(payload['yearPages'])}")
+    print(f"Wikidata items: {payload['wikidataItems']}; Wikipedia timelines: {payload['timelinePages']}; year pages: {len(payload['yearPages'])}")
     for topic in payload["topics"]:
         print(f"  {topic['value']}: {topic['count']}")
     print(f"Last successful sync: {payload['lastSync'] or 'never'}")
@@ -173,6 +184,7 @@ def build_parser():
     serve_parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"), help="use 0.0.0.0 to accept outside connections")
     serve_parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     serve_parser.add_argument("--quiet", action="store_true", help="do not log each request")
+    serve_parser.add_argument("--open", action="store_true", help="open the app in the default browser")
     serve_parser.add_argument("--offline", action="store_true", help="only show stored events; do not fetch timelines or year pages from Wikipedia")
     serve_parser.add_argument("--cache-mb", type=int, choices=range(1, 1025), metavar="1..1024", default=50,
                               help="automatic download cache budget in MiB (default: 50; saved imports excluded)")
@@ -183,13 +195,14 @@ def build_parser():
     starter_parser.set_defaults(handler=command_load_starter)
 
     import_parser = commands.add_parser("import", help="import more events from Wikimedia")
+    import_parser.add_argument("--timelines", action="store_true", help="save all indexed Wikipedia timelines for offline use")
     import_parser.add_argument("--years", nargs="*", help="year pages, e.g. 1914..1918 1066 \"44 BC\"")
     import_parser.add_argument("--items", nargs="*", help="Wikidata item IDs, e.g. Q361 Q8676")
     import_parser.add_argument("--parts-of", nargs="*", help="import every item that is part of these events, e.g. Q361")
     import_parser.add_argument("--min-part-sitelinks", type=int, default=8)
     import_parser.add_argument("--people-min-sitelinks", type=int, default=70)
     import_parser.add_argument("--max-people", type=int, default=100)
-    import_parser.add_argument("--refresh", action="store_true", help="re-read year pages that were already imported")
+    import_parser.add_argument("--refresh", action="store_true", help="re-read year pages and timelines that were already imported")
     import_parser.set_defaults(handler=command_import)
 
     sync_parser = commands.add_parser("sync", help="check Wikimedia for edits and update changed records")

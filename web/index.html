@@ -14,8 +14,8 @@
   <button type="button" id="explore-toggle" class="icon-button mobile-browse" aria-label="Browse history" aria-controls="explorer" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
   <div class="omnibox">
     <svg class="omnibox-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg>
-    <label for="search-input" class="visually-hidden">Search a date, event, person or topic</label>
-    <input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Search a date, event, person or topic" aria-controls="search-results" aria-expanded="false">
+    <label for="search-input" class="visually-hidden">Search dates, topics, countries, people or events</label>
+    <input id="search-input" type="search" role="combobox" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search dates, topics, countries, people or events" aria-controls="search-results" aria-expanded="false">
     <kbd class="omnibox-key" aria-hidden="true">/</kbd>
     <div id="search-results" class="search-results" role="listbox" hidden></div>
   </div>
@@ -30,10 +30,10 @@
     <div class="rail-section">
       <h2 class="section-label">Explore</h2>
       <nav class="eras" aria-label="Eras">
-        <button type="button" data-view="human"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17h14M4 8h12M5 8v9m5-9v9m5-9v9M2 7l8-5 8 5Z"/></svg><span>Human history<small>Ancient to modern</small></span></button>
-        <button type="button" data-view="earth"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="m5 4 2 4-2 3 4 1 1 5m4-13-2 4 4 2 1 3"/></svg><span>Earth & life<small>4.7 billion years</small></span></button>
         <button type="button" data-view="all"><svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="10" rx="9" ry="3.5" transform="rotate(-35 10 10)"/><circle cx="10" cy="10" r="5.5"/></svg><span>The universe<small>The beginning to now</small></span></button>
-        <button type="button" data-view="ww2"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 18V3m0 0c4-4 6 4 11 0v8c-5 4-7-4-11 0"/></svg><span>World War II<small>1939–1945</small></span></button>
+        <button type="button" data-view="earth"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="m5 4 2 4-2 3 4 1 1 5m4-13-2 4 4 2 1 3"/></svg><span>Earth & life<small>4.7 billion years</small></span></button>
+        <button type="button" data-view="human"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17h14M4 8h12M5 8v9m5-9v9m5-9v9M2 7l8-5 8 5Z"/></svg><span>Human history<small>Ancient to modern</small></span></button>
+        <button type="button" data-view="modern"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 17h16M3 17V8h5v9m0-9V3h6v14m0-6h3v6M11 6v1m0 3v1m0 3v1"/></svg><span>Modern history<small>1800 to today</small></span></button>
       </nav>
     </div>
     <div class="rail-section">
@@ -45,7 +45,14 @@
         <button type="button" data-topic="Culture & arts"><i class="topic-dot topic-culture" aria-hidden="true"></i>Culture & arts</button>
         <button type="button" data-topic="Lives"><i class="topic-dot topic-lives" aria-hidden="true"></i>People & lives</button>
       </nav>
-      <button type="button" id="more-topics" class="text-button">Find another topic <span aria-hidden="true">↗</span></button>
+      <nav id="extra-topics" class="topic-nav" aria-label="More topics" hidden></nav>
+      <button type="button" id="more-topics" class="text-button" aria-expanded="false" aria-controls="extra-topics">Show all topics</button>
+    </div>
+    <div class="rail-section" hidden>
+      <h2 class="section-label">History by country</h2>
+      <input type="search" id="country-search" aria-label="Filter countries" placeholder="Find a country" autocomplete="off" hidden>
+      <nav class="topic-nav" id="histories" aria-label="History by country"></nav>
+      <button type="button" id="more-histories" class="text-button" aria-expanded="false" aria-controls="country-search histories">Find a country</button>
     </div>
     <div class="rail-note"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2v11m0-11L2 5m3-3 3 3M15 18V7m0 11-3-3m3 3 3-3"/></svg><p>Scroll to zoom.<br>Drag to move through time.</p></div>
   </aside>
@@ -99,8 +106,20 @@
       </section>
     </div>
     <aside id="event-list" class="event-list" aria-label="Events in view">
-      <div class="panel-header"><div><h2>In this view</h2><p>Selected events, in date order</p></div><button type="button" id="list-close" class="icon-button" aria-label="Close event list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+      <div class="panel-header">
+        <div class="list-modes" role="group" aria-label="Events in this view">
+          <button type="button" id="list-highlights" aria-pressed="true">Highlights</button>
+          <button type="button" id="list-all" aria-pressed="false">All events</button>
+        </div>
+        <button type="button" id="list-close" class="icon-button" aria-label="Close event list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+      </div>
+      <input id="list-search" type="search" placeholder="Find in this period" aria-label="Find events in this period" autocomplete="off" hidden>
       <div id="event-list-items" class="event-list-items"></div>
+      <div id="list-pages" class="list-pages" hidden>
+        <button type="button" class="text-button" id="list-prev">Previous</button>
+        <span id="list-position" role="status"></span>
+        <button type="button" class="text-button" id="list-next">Next</button>
+      </div>
     </aside>
     <aside id="detail-panel" class="detail-panel" hidden aria-label="Event details">
       <div class="panel-header"><span class="section-label">Event details</span><button type="button" id="detail-close" class="icon-button" aria-label="Close event details"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
@@ -120,6 +139,8 @@
 <dialog id="help-dialog" class="app-dialog" aria-labelledby="help-title">
   <div class="dialog-heading"><h2 id="help-title">Explore the timeline</h2><button type="button" class="icon-button" data-close-dialog aria-label="Close help"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
   <p>Choose an era, search for a date, or follow an event into a smaller period. Select any event to see its context and sources.</p>
+  <p>Open Events and choose All events to browse or search every stored record in view, including those without markers. The header search looks across all dates.</p>
+  <p>Choose Load dates in search to build a timeline from Wikidata. This opens the subject on its own and clears earlier filters.</p>
   <p>Move Detail to the right for more specific events, or left for major highlights. Drag either edge of the overview to resize the visible period.</p>
   <dl class="shortcut-list"><div><dt>Search dates, people and events</dt><dd><kbd>/</kbd></dd></div><div><dt>Previous / next period</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div><div><dt>Zoom out / in</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div><div><dt>Pan a little</dt><dd><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dd></div><div><dt>Close event details</dt><dd><kbd>Esc</kbd></dd></div></dl>
   <p class="dialog-note">On the timeline, scroll or pinch to zoom and drag to pan. Double-click to zoom in; hold Shift to zoom out.</p>
@@ -131,6 +152,8 @@
   <p>Each event links to its sources. Wikipedia entries include their source revision, authors, and license. Coverage varies by period, and relationships are derived by rules.</p>
   <p>Period navigation uses a selected catalog of regional chronologies. Dates and coverage vary by source. Geological boundaries are adapted from the <a href="https://stratigraphy.org/chart/" target="_blank" rel="noopener">ICS 2026/06 chart</a>, © International Commission on Stratigraphy, 2026, under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> with numeric uncertainties omitted. Other period sources are linked in navigation and documented in the README.</p>
   <p id="sync-status" class="dialog-note"></p>
+  <label hidden><input id="load-nearby" type="checkbox" checked> Load nearby periods while this tab is visible</label>
+  <label hidden><input id="live-search" type="checkbox" checked> Send searches to Wikidata for suggestions after I pause typing</label>
   <p class="dialog-note">WikiTimeline is not affiliated with the Wikimedia Foundation.</p>
 </dialog>
 <script src="calendar.js"></script>

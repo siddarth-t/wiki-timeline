@@ -1,5 +1,25 @@
 {
   "sources": {
+    "gaia-disc": [
+      "European Space Agency",
+      "https://www.esa.int/articles/about-us/directorates/science/gaia/gaia-finds-parts-of-the-milky-way-much-older-than-expected"
+    ],
+    "gaia-merger": [
+      "European Space Agency",
+      "https://www.esa.int/Science_Exploration/Space_Science/Gaia/Galactic_ghosts_Gaia_uncovers_major_event_in_the_formation_of_the_Milky_Way"
+    ],
+    "webb": [
+      "NASA",
+      "https://science.nasa.gov/missions/webb/nasas-webb-finds-clues-to-ancient-distant-origin-of-comet-3i-atlas/"
+    ],
+    "hubble": [
+      "NASA",
+      "https://science.nasa.gov/mission/hubble/science/science-behind-the-discoveries/hubble-cosmological-redshift/"
+    ],
+    "solar-system": [
+      "NASA",
+      "https://science.nasa.gov/solar-system/solar-system-facts/"
+    ],
     "nhm": [
       "Natural History Museum",
       "https://www.nhm.ac.uk/discover/origin-of-life-on-earth.html"
@@ -90,6 +110,56 @@
       "topic": "Space & astronomy",
       "years_ago": 13600000000,
       "date": "c. 13.6 billion years ago",
+      "scope_years": 16000000000
+    },
+    {
+      "id": "milky-way-disc",
+      "title": "The Milky Way’s thick disc begins to form",
+      "source": "gaia-disc",
+      "description": "The ages of stars in the thick disc trace this part of our galaxy back to the universe’s first billion years.",
+      "topic": "Space & astronomy",
+      "years_ago": 13000000000,
+      "date": "c. 13 billion years ago",
+      "scope_years": 14000000000
+    },
+    {
+      "id": "cosmic-noon",
+      "title": "Star formation peaks across the universe",
+      "source": "webb",
+      "description": "Astronomers call this period of intense star formation cosmic noon. The marker shows the middle of the estimated range.",
+      "topic": "Space & astronomy",
+      "years_ago": 11000000000,
+      "date": "c. 12–10 billion years ago",
+      "scope_years": 16000000000
+    },
+    {
+      "id": "gaia-enceladus",
+      "title": "The Milky Way merges with Gaia-Enceladus",
+      "source": "gaia-merger",
+      "description": "The smaller galaxy left stars scattered through the Milky Way. Their motions and chemical composition reveal a common origin.",
+      "topic": "Space & astronomy",
+      "years_ago": 10000000000,
+      "date": "c. 10 billion years ago",
+      "scope_years": 10000000000
+    },
+    {
+      "id": "cosmic-acceleration",
+      "title": "Cosmic expansion begins to accelerate",
+      "source": "hubble",
+      "description": "After billions of years of slowing down, the expansion of the universe starts to speed up. Astronomers attribute this change to dark energy.",
+      "topic": "Space & astronomy",
+      "years_ago": 5000000000,
+      "date": "c. 5 billion years ago",
+      "scope_years": 16000000000
+    },
+    {
+      "id": "solar-system",
+      "title": "The Sun and Solar System form",
+      "source": "solar-system",
+      "description": "A collapsing cloud forms a spinning disc. The Sun ignites at its center as material farther out gathers into planets.",
+      "topic": "Space & astronomy",
+      "years_ago": 4600000000,
+      "date": "c. 4.6 billion years ago",
       "scope_years": 16000000000
     },
     {

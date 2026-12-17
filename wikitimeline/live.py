@@ -1,8 +1,10 @@
 import threading
 import time
+from concurrent.futures import Future
 from datetime import datetime, timezone
 
 from . import cache, chronologies, database, derive, importer, timescale, wikimedia, yearpages
+from .discovery import Discovery
 
 YEARS_PER_TILE = 10
 EARLIEST_YEAR_PAGE = -800
@@ -41,6 +43,30 @@ def tile_titles(tile, last_year):
         return [tile]
     years = range(max(tile, timescale.astronomical_year(EARLIEST_YEAR_PAGE)), min(tile + YEARS_PER_TILE - 1, last_year) + 1)
     return [yearpages.year_page_title(timescale.historical_year(year)) for year in years]
+
+
+def nearby_tiles(start_day, end_day, last_year):
+    first, last = year_at(start_day), year_at(end_day)
+    middle = (first + last) / 2
+    earliest = timescale.astronomical_year(EARLIEST_YEAR_PAGE)
+    if last >= earliest and first <= last_year and last - first <= WIDEST_VIEW_YEARS:
+        decades = range(earliest // YEARS_PER_TILE * YEARS_PER_TILE, last_year + 1, YEARS_PER_TILE)
+        return sorted(decades, key=lambda tile: abs(tile + (YEARS_PER_TILE - 1) / 2 - middle))
+    first, last = timescale.historical_year(first), timescale.historical_year(last)
+    width = max(1, last - first)
+    return sorted(
+        (title for title, (start, end) in chronologies.SOURCES.items()
+         if start <= last + width and end >= first - width),
+        key=lambda title: max(0, chronologies.SOURCES[title][0] - middle, middle - chronologies.SOURCES[title][1]),
+    )
+
+
+def next_missing(connection, tiles, last_year, skip):
+    saved = {row[0] for row in connection.execute(
+        "SELECT identifier FROM sources WHERE kind IN ('enwiki_year', 'enwiki_timeline')"
+    )}
+    return next((tile for tile in tiles if tile not in skip and
+                 any(title not in saved for title in tile_titles(tile, last_year))), None)
 
 
 def title_statuses(connection, titles):
@@ -85,8 +111,27 @@ def download_stage(client, connection, titles, job):
 
 
 def link_stage(client, connection, titles, job):
+    # Yield between network batches so new views can download first.
+    if "resolved" not in job:
+        links = set(importer.year_page_links(unlinked_pages(connection, titles)))
+        job["resolved"] = database.cached_title_qids(connection, links)
+        job["titles"] = iter(wikimedia.batched(sorted(links - job["resolved"].keys()), 50))
+    batch = next(job["titles"], None)
+    if batch:
+        job["resolved"].update(importer.resolve_titles(client, connection, batch, ignore))
+        return None
+    if "linked" not in job:
+        job["linked"] = {qid for qid in job["resolved"].values() if qid}
+        missing = job["linked"] - importer.known_entity_ids(connection, job["linked"])
+        job["metadata"] = iter(wikimedia.batched(sorted(missing), 50))
+    batch = next(job["metadata"], None)
+    if batch:
+        importer.ensure_metadata(client, connection, batch, ignore)
+        return None
     pages = unlinked_pages(connection, titles)
-    job["linked"] = importer.link_year_pages(client, connection, pages, ignore)
+    title_qids = job.pop("resolved")
+    for title, (revision, text) in pages.items():
+        importer.store_year_page(connection, title, revision, text, title_qids, ignore)
     mark_pages(connection, pages, UNLINKED)
     derive.rebuild_derived(connection, ignore)
     return True
@@ -116,20 +161,31 @@ class LiveFetcher:
         self.stages = stages
         self.condition = threading.Condition()
         self.jobs = []
+        self.discovery = Discovery()
+        self.search_jobs = {}
         self.active = None
+        self.downloading = False
+        self.visible = set()
+        self.prefetch_count = 0
+        self.prefetch_blocked = None
         self.cache_bytes = cache_bytes
         self.accessed = {}
         self.failed_at = {}
+        self.prefetch_resume = 0
         self.thread = None
 
     def in_progress(self):
         return {job["tile"] for job in self.jobs} | ({self.active} if self.active is not None else set())
 
-    def request(self, connection, start_day, end_day):
+    def request(self, connection, start_day, end_day, nearby=False):
         last_year = current_year()
         with self.condition:
             tiles = tiles_for_view(start_day, end_day, last_year)
             tiles.extend(chronologies.sources_for_view(year_at(start_day), year_at(end_day)))
+            if not nearby or self.visible != set(tiles):
+                self.jobs = [job for job in self.jobs if not job.get("nearby")]
+                self.prefetch_blocked = None
+            self.visible = set(tiles)
             self.accessed.update({f"enwiki:{title}": time.time() for tile in tiles for title in tile_titles(tile, last_year)})
             busy = self.in_progress()
         pending = []
@@ -165,19 +221,55 @@ class LiveFetcher:
                 self.condition.notify()
             return len(set(tiles) & self.in_progress())
 
+    def prefetch(self, connection, start_day, end_day):
+        last_year = current_year()
+        with self.condition:
+            if self.downloading or any(job["stage"] == 0 for job in self.jobs):
+                return True
+            visible = self.visible.copy()
+            if visible == self.prefetch_blocked:
+                return False
+            if time.monotonic() < self.prefetch_resume:
+                return False
+            skip = visible | self.in_progress()
+        tile = next_missing(connection, nearby_tiles(start_day, end_day, last_year), last_year, skip)
+        if tile is None or cache.payload_bytes(connection) >= self.cache_bytes * 0.8:
+            return False
+        with self.condition:
+            if visible != self.visible or self.downloading or any(job["stage"] == 0 for job in self.jobs):
+                return True
+            self.jobs.insert(0, {"tile": tile, "stage": 0, "nearby": True})
+            self.start()
+            self.condition.notify()
+            return True
+
     def start(self):
         if self.thread is None:
             self.thread = threading.Thread(target=self.run, name="live-fetch", daemon=True)
             self.thread.start()
 
+    def load_subject(self, qid):
+        with self.condition:
+            if qid not in self.search_jobs:
+                if len(self.search_jobs) >= 4:
+                    raise wikimedia.TransientFetchError("Search queue full")
+                self.search_jobs[qid] = Future()
+                self.start()
+                self.condition.notify()
+            pending = self.search_jobs[qid]
+        pending.result(timeout=60)
+
     def next_job(self):
         with self.condition:
-            while not self.jobs:
+            while not self.jobs and not self.search_jobs:
                 self.condition.wait()
+            if self.search_jobs:
+                return {"subject": next(iter(self.search_jobs))}
             downloads = [job for job in self.jobs if job["stage"] == 0]
             job = downloads[-1] if downloads else self.jobs[-1]
             self.jobs.remove(job)
             self.active = job["tile"]
+            self.downloading = job["stage"] == 0
             return job
 
     def run(self):
@@ -186,6 +278,9 @@ class LiveFetcher:
         client = self.client_factory(log=self.log)
         while True:
             job = self.next_job()
+            if "subject" in job:
+                self.import_subject(connection, job["subject"])
+                continue
             titles = tile_titles(job["tile"], current_year())
             timeline = isinstance(job["tile"], str)
             label = titles[0] if timeline else f"{titles[0]} to {titles[-1]}"
@@ -202,8 +297,9 @@ class LiveFetcher:
                     more = self.stages[job["stage"]](client, connection, titles, job)
                     if job["stage"] == 0:
                         self.log(f"Fetched {label} from Wikipedia ({job.get('stored', 0)} year pages)")
-                    job["stage"] += 1
-                    done = not more or job["stage"] >= len(self.stages)
+                    if more is not None:
+                        job["stage"] += 1
+                    done = job.get("nearby") or more is False or job["stage"] >= len(self.stages)
                     if done and job["stage"] > 1:
                         self.log(f"Linked {label} to Wikidata")
             except Exception as error:
@@ -212,10 +308,16 @@ class LiveFetcher:
             with self.condition:
                 if done is None:
                     self.failed_at[job["tile"]] = time.monotonic()
+                    if self.downloading:
+                        self.prefetch_resume = self.failed_at[job["tile"]] + RETRY_AFTER_SECONDS
+                elif job.get("nearby"):
+                    self.prefetch_count += 1
                 elif not done:
                     self.jobs.append(job)
                 accessed, self.accessed = self.accessed, {}
                 protected = {f"enwiki:{title}" for queued in self.jobs for title in tile_titles(queued["tile"], current_year())}
+                if job.get("nearby"):
+                    protected.update(f"enwiki:{title}" for tile in self.visible for title in tile_titles(tile, current_year()))
             try:
                 with connection:
                     connection.executemany(
@@ -223,8 +325,28 @@ class LiveFetcher:
                         [(at, key) for key, at in accessed.items()],
                     )
                 if cache.prune(connection, self.cache_bytes, protected):
+                    if job.get("nearby"):
+                        with self.condition:
+                            self.prefetch_blocked = self.visible.copy()
                     derive.rebuild_derived(connection, ignore)
             except Exception as error:
                 self.log(f"Could not trim the live cache: {error}")
             with self.condition:
                 self.active = None
+                self.downloading = False
+
+    def import_subject(self, connection, qid):
+        pending = self.search_jobs[qid]
+        try:
+            self.discovery.load(connection, qid)
+            with self.condition:
+                protected = {f"enwiki:{title}" for tile in self.visible | self.in_progress()
+                             for title in tile_titles(tile, current_year())}
+            if cache.prune(connection, self.cache_bytes, protected | {"wikidata:" + qid}):
+                derive.rebuild_derived(connection, ignore)
+            pending.set_result(None)
+        except Exception as error:
+            pending.set_exception(error)
+        finally:
+            with self.condition:
+                del self.search_jobs[qid]

@@ -1,9 +1,10 @@
 import math
+import re
 from collections import defaultdict, deque
 
 from . import chronologies, classify, database, milestones, timescale
 
-DERIVED_VERSION = 5
+DERIVED_VERSION = 8
 YEAR_ENTRY_PENALTY = 8.0
 UNLINKED_ENTRY_SCORE = 12.0
 MAX_PARENT_DEPTH = 5
@@ -64,6 +65,7 @@ def ensure_derived(connection, log=print):
 
 def rebuild_derived(connection, log=print):
     entities = database.load_entities(connection)
+    countries = classify.country_histories(entities)
     class_labels = database.load_class_labels(connection)
     links_by_event = defaultdict(list)
     for row in connection.execute("SELECT event_id, qid, role, position FROM event_links ORDER BY event_id, position"):
@@ -74,7 +76,7 @@ def rebuild_derived(connection, log=print):
             for event_qid in entity["participates_in"]:
                 participants_by_event_subject[event_qid].add(qid)
     events = [dict(row) for row in connection.execute(
-        "SELECT id, source_key, kind, title, description, subject_qid, is_span, start_day, end_day, start_precision, score_adjustment FROM events"
+        "SELECT id, source_key, kind, title, description, subject_qid, is_span, start_day, end_day, start_year, start_precision, score_adjustment FROM events"
     )]
     people_rows = []
     topic_rows = []
@@ -169,6 +171,20 @@ def rebuild_derived(connection, log=print):
             topics = [topic for topic in topics if topic in ("Lives", "Politics & government")] or topics
         for position, topic in enumerate(topics):
             topic_rows.append((event["id"], topic, 1 if position == 0 else 0))
+        if event["start_year"] >= -3500:
+            context = [event["description"] or ""]
+            if event["title"] not in context[0]:
+                context.append(event["title"])
+            context.extend(entities.get(qid, {}).get("label") or "" for qid in parents)
+            histories = classify.histories_for_text("\n".join(context))
+            for qid, _ in links:
+                if qid in countries:
+                    histories.add(countries[qid])
+                    continue
+                label = entities.get(qid, {}).get("label")
+                if label in classify.HISTORY_TERMS:
+                    histories.add(classify.HISTORY_TERMS[label])
+            topic_rows.extend((event["id"], history, 0) for history in histories)
         if is_year_entry:
             if primary_entity:
                 base = popularity(primary_entity["sitelinks"]) - YEAR_ENTRY_PENALTY
@@ -221,14 +237,14 @@ def rebuild_derived(connection, log=print):
 def find_duplicates(connection, links_by_event):
     wikidata_by_subject = defaultdict(list)
     for row in connection.execute(
-        "SELECT id, subject_qid, start_day, end_day, start_precision, end_precision, is_span FROM events "
-        "WHERE source_key LIKE 'wikidata:%' AND kind IN ('span', 'point', 'beginning', 'ending', 'formation', 'dissolution')"
+        "SELECT id, subject_qid, kind, start_day, end_day, start_precision, end_precision, is_span FROM events "
+        "WHERE source_key LIKE 'wikidata:%' AND kind IN ('span', 'point', 'beginning', 'ending', 'formation', 'dissolution', 'launch')"
     ):
         wikidata_by_subject[row["subject_qid"]].append(dict(row))
     duplicates = wikidata_duplicates(connection, links_by_event)
     duplicates.update(milestones.duplicates(connection))
     for row in connection.execute(
-        "SELECT id, start_day, end_day, start_precision, end_precision, is_span FROM events WHERE source_key LIKE 'enwiki:%' AND start_precision = ?",
+        "SELECT id, title, start_day, end_day, start_precision, end_precision, is_span FROM events WHERE source_key LIKE 'enwiki:%' AND start_precision = ?",
         (timescale.PRECISION_DAY,),
     ):
         for qid, role in links_by_event.get(row["id"], []):
@@ -236,6 +252,8 @@ def find_duplicates(connection, links_by_event):
                 continue
             for candidate in wikidata_by_subject.get(qid, []):
                 if candidate["start_precision"] != timescale.PRECISION_DAY or candidate["start_day"] != row["start_day"]:
+                    continue
+                if candidate["kind"] == "launch" and not re.search(r"\b(launch(?:es|ed)?|lifts? off|liftoff)\b", row["title"], re.I):
                     continue
                 if row["is_span"]:
                     if not candidate["is_span"] or candidate["end_precision"] != timescale.PRECISION_DAY or candidate["end_day"] != row["end_day"]:
@@ -286,6 +304,8 @@ def wikidata_duplicates(connection, links_by_event):
         target = objects[0]
         candidates = [other for other in by_subject[target] if other["kind"] in {"span", "point", "beginning", "formation"} and dates(other) == dates(event)]
         subject = labels.get(event["subject_qid"], "")
+        if target == "Q797476":  # Rocket launch
+            candidates.extend(other for other in by_subject[event["subject_qid"]] if other["kind"] == "launch" and dates(other) == dates(event))
         for kind in ("birth", "death"):
             if labels.get(target) in {kind, f"{kind} of {subject}"} and subject:
                 candidates.extend(other for other in by_subject[event["subject_qid"]] if other["kind"] == kind and dates(other) == dates(event))

@@ -32,9 +32,21 @@ def export_starter(connection, path=STARTER_PATH):
     return path
 
 
-def load_starter(connection, path=STARTER_PATH, log=print):
+def load_starter(connection, path=STARTER_PATH, log=print, anchors=None):
     with gzip.open(path, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
+    if anchors is not None:
+        # Keep the title and entity index for linking incoming Wikipedia pages.
+        tables = payload["tables"]
+        keys = {f"wikidata:{qid}" for qid in anchors}
+        events = tables["events"]
+        source = events["columns"].index("source_key")
+        events["rows"] = [row for row in events["rows"] if row[source] in keys]
+        ids = {row[events["columns"].index("id")] for row in events["rows"]}
+        for table, column, keep in (("event_links", "event_id", ids), ("sources", "source_key", keys)):
+            index = tables[table]["columns"].index(column)
+            tables[table]["rows"] = [row for row in tables[table]["rows"] if row[index] in keep]
+        tables["settings"]["rows"] = []
     with connection:
         for table in CLEARED_TABLES:
             connection.execute(f"DELETE FROM {table}")

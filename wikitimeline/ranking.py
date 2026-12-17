@@ -11,7 +11,8 @@ GLOBAL_CHANGE = re.compile(r"\b(world war [i12]+|global (?:conflict|pandemic)|in
 TURNING_POINT = re.compile(r"\b(independence|revolution|unification|abolition|peace treaty|first (?:human|crewed)|moon landing)\b", re.I)
 LOCAL_ACTION = re.compile(r"\b(battle|siege|skirmish|military operation|raid)\b", re.I)
 CALENDAR_TITLE = re.compile(r"(?:\d+(?: BCE?| CE| AD)?|\d+(?:st|nd|rd|th) (?:century|millennium)(?: BCE?| CE)?)", re.I)
-KIND_SCOPES = {"birth": 30, "death": 30, "marriage": 5, "award": 1, "took_office": 5, "left_office": 5, "publication": 20, "first_performance": 20}
+KIND_SCOPES = {"birth": 30, "death": 30, "marriage": 5, "award": 1, "took_office": 5, "left_office": 5,
+               "publication": 20, "first_performance": 20, "significant_event": 25}
 PLANETARY_TERMS = ("mass extinction", "oxygenation", "cambrian explosion", "big bang", "reionization", "recombination", "heavy bombardment", "origin of life")
 
 TAXON_SCOPES = {"species": 2e6, "genus": 10e6, "family": 40e6, "order": 200e6,
@@ -39,6 +40,8 @@ def display_range(kind, title, description, year, source, base, duration, depth)
             return 1e9
         if year < -400_000:
             return min(5e9, max(2e6, abs(year) * 2))
+        if year >= -800 and LOCAL_ACTION.search(title):
+            return 500
         return max(30000, abs(year) * 3) if year < -800 else 6000
     if kind in KIND_SCOPES:
         return KIND_SCOPES[kind] * (1 if kind in ("award", "marriage") else 4)
@@ -101,7 +104,7 @@ def score(base, kind, title, description, year, source, view_years, focused=Fals
     scope = milestones.catalog().get(source, {}).get("scope_years") or scope
     if focused:
         return base
-    if kind in ("award", "marriage", "took_office", "left_office"):
+    if kind in ("award", "marriage", "took_office", "left_office", "significant_event"):
         base -= 18
     elif GLOBAL_CHANGE.fullmatch(title) or TURNING_POINT.search(title):
         base += 12

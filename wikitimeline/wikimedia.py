@@ -37,13 +37,14 @@ class PermanentFetchError(Exception):
 
 
 class WikimediaClient:
-    def __init__(self, pause_seconds=None, max_attempts=5, log=print):
+    def __init__(self, pause_seconds=None, max_attempts=5, log=print, timeout=None):
         custom_user_agent = os.environ.get("WIKITIMELINE_USER_AGENT", "").strip()
         self.user_agent = custom_user_agent or DEFAULT_USER_AGENT
         if pause_seconds is None:
             pause_seconds = IDENTIFIED_PAUSE_SECONDS if custom_user_agent else ANONYMOUS_PAUSE_SECONDS
         self.pause_seconds = pause_seconds
         self.max_attempts = max_attempts
+        self.timeout = timeout
         self.log = log
         self.use_curl = False
         self.last_request_time = 0.0
@@ -84,7 +85,7 @@ class WikimediaClient:
             return self.download_with_curl(url)
         request = urllib.request.Request(url, headers={"User-Agent": self.user_agent, "Accept": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=self.timeout or 120) as response:
                 return response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             if error.code in TRANSIENT_STATUS_CODES:
@@ -103,7 +104,7 @@ class WikimediaClient:
 
     def download_with_curl(self, url):
         command = [
-            "curl", "--silent", "--show-error", "--location", "--max-time", "180",
+            "curl", "--silent", "--show-error", "--location", "--max-time", str(self.timeout or 180),
             "--user-agent", self.user_agent, "--header", "Accept: application/json",
             "--write-out", STATUS_MARKER + "%{http_code}", url,
         ]

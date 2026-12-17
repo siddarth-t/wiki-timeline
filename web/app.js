@@ -12,6 +12,7 @@
   const SPAN_LABEL_MIN_WIDTH = 48;
   const BUCKET_PIXELS = 115;
   const LIVE_REFRESH_MS = 3000;
+  const NEARBY_REFRESH_MS = 12000;
   const TICK_SPACING = 110;
   const AXIS_LABEL_MARGIN = 26;
   const OVERVIEW_BINS = 160;
@@ -27,12 +28,14 @@
   const HUMAN_SCALE_YEARS = 10000;
   const HUMAN_LEVEL_INDEX = 5;
   const HUMAN_HISTORY_START_DAY = Calendar.daysFromCivil(-3499, 1, 1);
+  const MODERN_START_DAY = Calendar.daysFromCivil(1800, 1, 1);
+  const CENTURY_LEVEL = LEVELS.findIndex((level) => level.size === 100);
   const MAX_BREADCRUMBS = 4;
   const MAX_CHILDREN = 40;
   const LIST_OPEN_MIN_WIDTH = 1440;
   const MONTH_NAMES = Calendar.MONTH_NAMES;
-  const FILTER_TYPES = ["parent", "person", "topic", "period"];
-  const FILTER_TYPE_NAMES = { parent: "Part of", person: "Person", topic: "Topic", period: "Period" };
+  const FILTER_TYPES = ["subject", "parent", "person", "history", "topic", "period"];
+  const FILTER_TYPE_NAMES = { subject: "Subject", parent: "Part of", person: "Person", history: "History", topic: "Topic", period: "Period" };
   const TOPIC_COLOR_VARIABLES = {
     "War & conflict": "--topic-war",
     "Space & astronomy": "--topic-space",
@@ -73,6 +76,9 @@
     homeLink: document.getElementById("home-link"),
     searchInput: document.getElementById("search-input"),
     searchResults: document.getElementById("search-results"),
+    histories: document.getElementById("histories"),
+    countrySearch: document.getElementById("country-search"),
+    moreHistories: document.getElementById("more-histories"),
     activeFilters: document.getElementById("active-filters"),
     breadcrumbs: document.getElementById("breadcrumbs"),
     navPrev: document.getElementById("nav-prev"),
@@ -87,6 +93,13 @@
     children: document.getElementById("children"),
     eventList: document.getElementById("event-list"),
     eventListItems: document.getElementById("event-list-items"),
+    highlights: document.getElementById("list-highlights"),
+    allEvents: document.getElementById("list-all"),
+    listSearch: document.getElementById("list-search"),
+    listPages: document.getElementById("list-pages"),
+    listPosition: document.getElementById("list-position"),
+    listPrev: document.getElementById("list-prev"),
+    listNext: document.getElementById("list-next"),
     overview: document.getElementById("overview"),
     overviewChart: document.getElementById("overview-chart"),
     overviewWindow: document.getElementById("overview-window"),
@@ -96,6 +109,8 @@
     detailContent: document.getElementById("detail-content"),
     detailClose: document.getElementById("detail-close"),
     syncStatus: document.getElementById("sync-status"),
+    loadNearby: document.getElementById("load-nearby"),
+    liveSearch: document.getElementById("live-search"),
     explorer: document.getElementById("explorer"),
     exploreToggle: document.getElementById("explore-toggle"),
     explorerScrim: document.getElementById("explorer-scrim"),
@@ -123,12 +138,18 @@
     inFlight: null,
     loadError: null,
     fetching: 0,
+    nearby: false,
+    prefetchCount: 0,
     detail: 2,
     cardLanes: new Map(),
     clusters: new Map(),
     childCounts: { key: null, counts: null },
     childTimer: null,
     listKey: null,
+    listTimer: null,
+    listOffset: 0,
+    listEnd: 0,
+    listScope: null,
     overview: null,
     overviewSerial: 0,
     overviewTimer: null,
@@ -141,6 +162,8 @@
     detailTrigger: null,
     animation: null,
     facetSerial: 0,
+    online: false,
+    histories: [],
     facetTimer: null,
     activeOption: -1,
   };
@@ -178,7 +201,7 @@
 
   function headingForView() {
     const startDay = state.viewStart;
-    const endDay = state.viewStart + state.viewSpan;
+    const endDay = Math.ceil(state.viewStart + state.viewSpan) - 1;
     const start = Calendar.civilFromDays(Math.floor(startDay));
     const end = Calendar.civilFromDays(Math.floor(endDay));
     const startYear = Calendar.describeYear(startDay);
@@ -250,7 +273,8 @@
       const span = Math.exp(fromLogSpan + (toLogSpan - fromLogSpan) * eased);
       const centerWeight = Math.abs(toLogSpan - fromLogSpan) > 2 ? eased ** 0.35 : eased;
       const center = fromCenter + (toCenter - fromCenter) * centerWeight;
-      setView(center - span / 2, span);
+      if (progress === 1) setView(target.start, target.span);
+      else setView(center - span / 2, span);
       if (progress < 1) {
         requestAnimationFrame(step);
       } else {
@@ -265,6 +289,12 @@
     const length = Math.max(endDay - startDay, 1);
     const span = length * (1 + padding * 2);
     animateTo(startDay - length * padding, span);
+  }
+
+  function zoomToEvent(start, end) {
+    const age = Calendar.daysFromCivil(1950, 1, 1) - start;
+    const span = Math.max(21, (end + 1 - start) * 1.3, age > 10000 * DAYS_PER_YEAR ? age * 0.2 : 0);
+    animateTo((start + end + 1 - span) / 2, span);
   }
 
   function stopAnimation() {
@@ -348,14 +378,21 @@
   }
 
   function layoutSpans() {
-    const availableLanes = Math.max(0, Math.floor((state.height - AXIS_HEIGHT - CARD_HEIGHT - 32) / SPAN_LANE_HEIGHT));
+    const room = state.height - AXIS_HEIGHT - CARD_HEIGHT - 32;
+    const reserve = room >= CARD_LANE_HEIGHT + SPAN_LANE_HEIGHT ? CARD_LANE_HEIGHT : 0;
+    const availableLanes = Math.max(0, Math.floor((room - reserve) / SPAN_LANE_HEIGHT));
     const laneLimit = Math.min(availableLanes, state.height > 560 ? 5 : state.height > 420 ? 4 : 3);
     const lanes = Array.from({ length: laneLimit }, () => []);
     const placed = [];
-    const ordered = state.spans.filter(showTimelineEvent).sort((a, b) => b.score - a.score);
+    const compact = [];
+    const ordered = state.spans.filter(showTimelineEvent).sort(priority);
     for (const span of ordered) {
       const left = Math.max(0, dayToX(span.start));
       const right = Math.min(state.width + 4, dayToX(span.end + 1));
+      if (right - left < SPAN_LABEL_MIN_WIDTH && span.start >= state.viewStart) {
+        compact.push(span);
+        continue;
+      }
       if (right - left < 8 || right < 0 || left > state.width) continue;
       for (let lane = 0; lane < laneLimit; lane += 1) {
         if (lanes[lane].every(([a, b]) => right + 3 < a || left - 3 > b)) {
@@ -366,7 +403,11 @@
       }
     }
     const usedLanes = placed.reduce((most, item) => Math.max(most, item.lane + 1), 0);
-    return { placed, height: usedLanes ? SPAN_LAYER_TOP + usedLanes * SPAN_LANE_HEIGHT + 6 : 4 };
+    return { placed, compact, height: usedLanes ? SPAN_LAYER_TOP + usedLanes * SPAN_LANE_HEIGHT + 6 : 4 };
+  }
+
+  function priority(a, b) {
+    return Number(b.id === state.selectedId) - Number(a.id === state.selectedId) || b.score - a.score || a.id.localeCompare(b.id);
   }
 
   function groupPoints(items) {
@@ -394,14 +435,14 @@
     });
   }
 
-  function layoutPoints(topLimit) {
+  function layoutPoints(topLimit, compact = []) {
     const axisTop = state.height - AXIS_HEIGHT;
     const laneCount = Math.max(0, Math.floor((axisTop - topLimit - 12 - CARD_HEIGHT) / CARD_LANE_HEIGHT) + 1);
     const lanes = Array.from({ length: laneCount }, () => []);
-    const visible = groupPoints(state.points.filter(showTimelineEvent)
+    const visible = groupPoints(state.points.filter(showTimelineEvent).concat(compact)
       .map((event) => ({ event, x: dayToX(event.start) }))
-      .filter((item) => item.x >= -2 && item.x <= state.width + 2));
-    visible.sort((a, b) => b.event.score - a.event.score || (a.event.id < b.event.id ? -1 : 1));
+      .filter((item) => item.x >= 0 && item.x < state.width));
+    visible.sort((a, b) => priority(a.event, b.event));
     const bucketDays = 2 ** Math.round(Math.log2(Math.max(1, (state.viewSpan * BUCKET_PIXELS) / state.width)));
     const leaders = new Map();
     for (const item of visible) {
@@ -482,6 +523,7 @@
   }
 
   function unitLabel(unit, short = false) {
+    if (unit.preset) return unit.preset;
     if (unit.level < 0) return "All of time";
     if (unit.human) return "Human history";
     const level = LEVELS[unit.level];
@@ -491,6 +533,7 @@
     if (level.size === 1) return Calendar.describeYear(unit.start);
     if (level.size === 10 && unit.first >= 1) return unit.first >= 1000 ? `${unit.first}s` : `${unit.first}s CE`;
     if (level.size === 100 && unit.first >= 1000 && short) return `${unit.first}s`;
+    if (unit.first <= -100000) return yearRangeLabel(unit);
     if (level.size === 100) return unit.first >= 0 ? `${ordinal(unit.first / 100 + 1)} century` : `${ordinal(-unit.first / 100)} century BCE`;
     if (level.size === 1000) return unit.first >= 0 ? `${ordinal(unit.first / 1000 + 1)} millennium` : `${ordinal(-unit.first / 1000)} millennium BCE`;
     return yearRangeLabel(unit);
@@ -512,6 +555,8 @@
   }
 
   function currentUnit() {
+    if (atNamedView("modern")) return { level: CENTURY_LEVEL, start: MODERN_START_DAY, end: state.maxDay, preset: "Modern history" };
+    if (atNamedView("earth")) return { ...allTime(), start: state.viewStart, preset: "Earth & life" };
     const index = currentLevelIndex();
     const human = humanHistory();
     const humanLength = human.end - human.start;
@@ -520,6 +565,7 @@
   }
 
   function ancestorsOf(unit) {
+    if (unit.preset) return unit.level < 0 ? [allTime()] : [allTime(), humanHistory()];
     if (unit.human) return [allTime()];
     const center = Math.min(Math.max(viewCenter(), unit.start), unit.end - 1);
     const humanScale = Math.abs(Calendar.civilFromDays(Math.floor(center)).year) < HUMAN_SCALE_YEARS;
@@ -549,15 +595,14 @@
   }
 
   function goToUnit(unit) {
-    const length = Math.max(1, unit.end - unit.start);
-    const padding = length * 0.03;
-    animateTo(unit.start - padding, length + padding * 2, 450);
+    const start = Math.max(state.minDay, unit.start);
+    animateTo(start, Math.max(1, Math.min(state.maxDay, unit.end) - start), 450);
   }
 
   function stepUnit(direction) {
     if (stepNamedPeriod(direction)) return;
     const unit = currentUnit();
-    if (unit.level < 0 || unit.human) return;
+    if (unit.level < 0 || unit.human || unit.preset) return;
     goToUnit(unitAt(unit.level, direction > 0 ? unit.end + 0.5 : unit.start - 0.5));
   }
 
@@ -597,12 +642,11 @@
     elements.viewRange.textContent = unitLabel(unit);
     elements.viewCaption.textContent = headingForView();
     document.querySelectorAll("[data-view]").forEach((button) => {
-      const [start, end] = namedViewRange(button.dataset.view);
-      const active = Math.abs(state.viewStart - start) < 1 && Math.abs(state.viewSpan - (end - start)) < 1;
+      const active = atNamedView(button.dataset.view);
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", String(active));
     });
-    const steppable = unit.level >= 0 && !unit.human;
+    const steppable = unit.level >= 0 && !unit.human && !unit.preset;
     elements.navPrev.disabled = !steppable || unit.start <= state.minDay;
     elements.navNext.disabled = !steppable || unit.end >= state.maxDay;
     const levelWord = steppable ? levelName(unit.level) : "";
@@ -610,7 +654,7 @@
     elements.navNext.setAttribute("aria-label", `Next ${levelWord || "period"}`);
     const parent = ancestors[ancestors.length - 1];
     elements.zoomOut.disabled = !parent;
-    elements.zoomOutLabel.textContent = parent ? capitalized(levelName(parent.level)) : "Zoom out";
+    elements.zoomOutLabel.textContent = parent?.human ? "Human history" : parent ? capitalized(levelName(parent.level)) : "Zoom out";
     elements.zoomOut.title = parent ? `Zoom out to ${unitLabel(parent)}` : "";
     const canZoomIn = unit.level < LEVELS.length - 1;
     elements.zoomIn.disabled = !canZoomIn;
@@ -847,22 +891,78 @@
     return state.organization === "calendar" || !Periods.isPeriod(event);
   }
 
+  function listItem(item) {
+    const classes = `list-item${item.span ? " is-span" : ""}${item.id === state.selectedId ? " is-selected" : ""}`;
+    return `<button type="button" class="${classes}" data-event-id="${escapeHtml(item.id)}" style="--topic-color:${topicColor(item.topic)}"><span class="list-title">${escapeHtml(item.title)}</span><span class="list-date">${escapeHtml(item.date)}</span></button>`;
+  }
+
+  function setListMode(all) {
+    elements.highlights.setAttribute("aria-pressed", String(!all));
+    elements.allEvents.setAttribute("aria-pressed", String(all));
+    elements.listSearch.hidden = !all;
+    elements.listPages.hidden = true;
+    state.listKey = null;
+    elements.eventListItems.scrollTop = 0;
+    renderList();
+  }
+
+  function renderAllEvents() {
+    const params = filterQuery();
+    params.set("start", Math.floor(state.viewStart));
+    params.set("end", Math.ceil(state.viewStart + state.viewSpan));
+    if (elements.listSearch.value.trim()) params.set("q", elements.listSearch.value.trim());
+    const scope = params.toString();
+    if (state.listScope !== scope) {
+      state.listScope = scope;
+      state.listOffset = 0;
+    }
+    params.set("offset", state.listOffset);
+    const key = params.toString();
+    if (state.listKey === key) return;
+    state.listKey = key;
+    clearTimeout(state.listTimer);
+    elements.listPages.hidden = true;
+    elements.eventListItems.innerHTML = '<p class="list-more">Loading events…</p>';
+    state.listTimer = setTimeout(async () => {
+      try {
+        const response = await fetch(`api/list?${key}`);
+        if (!response.ok) throw new Error();
+        const { items, total } = await response.json();
+        if (state.listKey !== key) return;
+        if (!items.length && state.listOffset) {
+          state.listOffset = 0;
+          renderAllEvents();
+          return;
+        }
+        state.listEnd = state.listOffset + items.length;
+        elements.listPosition.textContent = `${state.listOffset + 1}–${state.listEnd} of ${total.toLocaleString("en-US")}`;
+        elements.listPrev.disabled = !state.listOffset;
+        elements.listNext.disabled = state.listEnd >= total;
+        elements.listPages.hidden = !items.length;
+        const firstOngoing = items.findIndex((item) => item.start < Number(params.get("start")));
+        const html = items.map(listItem);
+        if (firstOngoing >= 0) html.splice(firstOngoing, 0, '<div class="list-group">Started earlier</div>');
+        elements.eventListItems.innerHTML = html.join("") || '<p class="list-more">No matching events in this period.</p>';
+        elements.eventListItems.scrollTop = 0;
+      } catch {
+        if (state.listKey === key) elements.eventListItems.innerHTML = '<button type="button" class="text-button list-more" data-retry>Could not load events. Retry</button>';
+      }
+    }, 140);
+  }
+
   function renderList() {
     if (elements.eventList.hidden) return;
+    if (!elements.listSearch.hidden) return renderAllEvents();
     const viewEnd = state.viewStart + state.viewSpan;
-    const spans = state.spans.filter(showTimelineEvent).filter((span) => span.end >= state.viewStart && span.start <= viewEnd).map((span) => ({ ...span, isSpan: true }));
-    const points = state.points.filter(showTimelineEvent).filter((point) => point.start >= state.viewStart && point.start <= viewEnd);
+    const spans = state.spans.filter(showTimelineEvent).filter((span) => span.end >= Math.floor(state.viewStart) && span.start < viewEnd);
+    const points = state.points.filter(showTimelineEvent).filter((point) => point.start >= state.viewStart && point.start < viewEnd);
     const ongoing = spans.filter((span) => span.start < state.viewStart).sort((a, b) => b.score - a.score);
     const items = [...spans.filter((span) => span.start >= state.viewStart), ...points].sort((a, b) => a.start - b.start || b.score - a.score);
-    const key = `${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}#${state.fetching}`;
+    const key = `${currentLevelIndex()}#${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}#${state.fetching}`;
     if (key === state.listKey) return;
     state.listKey = key;
     const groupLevel = Math.min(LEVELS.length - 1, currentLevelIndex() + 1);
     const html = [];
-    const listItem = (item) => {
-      const classes = `list-item${item.isSpan ? " is-span" : ""}${item.id === state.selectedId ? " is-selected" : ""}`;
-      return `<button type="button" class="${classes}" data-event-id="${escapeHtml(item.id)}" style="--topic-color:${topicColor(item.topic)}"><span class="list-title">${escapeHtml(item.title)}</span><span class="list-date">${escapeHtml(item.date)}</span></button>`;
-    };
     let group = null;
     for (const item of items) {
       const label = unitLabel(unitAt(groupLevel, item.start));
@@ -876,7 +976,7 @@
       html.push(`<p class="list-more">${state.fetching ? "Fetching this period from Wikipedia…" : state.inView ? "Zoom in or increase detail to see more." : "Nothing recorded here yet."}</p>`);
     } else if (state.inView > points.length + spans.length) {
       const hidden = (state.inView - points.length - spans.length).toLocaleString("en-US");
-      html.push(`<p class="list-more">${hidden} more in this period. Pick a smaller period above or zoom in to see them.</p>`);
+      html.push(`<button type="button" class="text-button list-more" data-show-all>${hidden} more in this period · View all</button>`);
     }
     if (ongoing.length) {
       html.push(`<div class="list-group">Also ongoing</div>`, ...ongoing.map(listItem));
@@ -927,11 +1027,23 @@
       });
     }
     elements.listToggle.addEventListener("click", () => setListOpen(!elements.detailPanel.hidden || elements.eventList.hidden));
+    elements.highlights.addEventListener("click", () => setListMode(false));
+    elements.allEvents.addEventListener("click", () => setListMode(true));
+    elements.listSearch.addEventListener("input", renderList);
+    elements.listPrev.addEventListener("click", () => {
+      state.listOffset = Math.max(0, state.listOffset - 50);
+      renderList();
+    });
+    elements.listNext.addEventListener("click", () => {
+      state.listOffset = state.listEnd;
+      renderList();
+    });
     document.getElementById("list-close").addEventListener("click", () => {
       setListOpen(false);
       elements.listToggle.focus();
     });
     elements.eventListItems.addEventListener("click", (event) => {
+      if (event.target.closest("[data-show-all], [data-retry]")) return setListMode(true);
       const item = event.target.closest("[data-event-id]");
       if (item) selectEvent(item.dataset.eventId);
     });
@@ -971,7 +1083,7 @@
       element.classList.toggle("is-selected", item.span.id === state.selectedId);
     }
 
-    const pointLayout = layoutPoints(spanLayout.height + 4);
+    const pointLayout = layoutPoints(spanLayout.height + 4, spanLayout.compact);
     for (const item of pointLayout.placed) {
       const card = reuseElement(`card:${item.event.id}`, () => createCardElement(item.event));
       if (item.event.kind === "cluster") {
@@ -1020,7 +1132,7 @@
       const total = state.inView.toLocaleString("en-US");
       const fetching = state.fetching
         ? " · fetching from Wikipedia…"
-        : "";
+        : state.nearby ? " · loading nearby periods…" : "";
       elements.inViewCount.textContent = `${visibleCount} highlighted · ${total} in this period${fetching}`;
     }
     renderNavigator();
@@ -1085,6 +1197,7 @@
   }
 
   async function fetchEvents() {
+    state.fetchTimer = null;
     const viewEnd = state.viewStart + state.viewSpan;
     const filterKey = filterQuery().toString();
     const loaded = state.loaded;
@@ -1107,6 +1220,7 @@
     params.set("end", fetchEnd);
     params.set("count_start", Math.floor(state.viewStart));
     params.set("count_end", Math.ceil(viewEnd));
+    if (elements.loadNearby.checked && !document.hidden) params.set("nearby", "1");
     params.set("buckets", buckets);
     params.set("per", [2, 3, 5, 7, 10][state.detail]);
     params.set("detail", state.detail);
@@ -1122,18 +1236,24 @@
       if (!response.ok) throw new Error(data.error || response.statusText);
       state.points = data.points;
       state.spans = data.spans;
-      state.inView = data.inView;
       state.loadError = null;
       const finishedFetching = state.fetching > 0 && !data.fetching;
+      const addedNearby = data.prefetchCount !== undefined && data.prefetchCount !== state.prefetchCount;
+      state.prefetchCount = data.prefetchCount || 0;
+      state.nearby = !!data.nearby;
+      const viewChanged = finishedFetching || state.inView !== data.inView;
+      if (viewChanged || addedNearby) state.childCounts.key = null;
+      if (viewChanged) state.listKey = null;
+      state.inView = data.inView;
       state.fetching = data.fetching;
-      state.loaded = data.fetching ? null : { start: Number(params.get("count_start")), end: Number(params.get("count_end")),
+      state.loaded = data.fetching || state.nearby ? null : { start: Number(params.get("count_start")), end: Number(params.get("count_end")),
         detail: Number(params.get("detail")), width: state.width, filterKey };
-      if (data.fetching) {
-        clearTimeout(state.fetchTimer);
-        state.fetchTimer = setTimeout(fetchEvents, LIVE_REFRESH_MS);
-      } else if (finishedFetching) {
+      if (finishedFetching || addedNearby) {
         if (!state.overviewDragging) refreshOverview();
         loadMeta();
+      }
+      if (!state.fetchTimer && (data.fetching || state.nearby) && !document.hidden) {
+        state.fetchTimer = setTimeout(fetchEvents, data.fetching ? LIVE_REFRESH_MS : NEARBY_REFRESH_MS);
       }
       scheduleRender();
     } catch (error) {
@@ -1141,8 +1261,7 @@
         state.loadError = error.message;
         state.loaded = null;
         scheduleRender();
-        clearTimeout(state.fetchTimer);
-        state.fetchTimer = setTimeout(fetchEvents, 3000);
+        if (!state.fetchTimer) state.fetchTimer = setTimeout(fetchEvents, LIVE_REFRESH_MS);
       }
     } finally {
       if (serial === state.requestSerial) {
@@ -1326,6 +1445,7 @@
       elements.detailContent.dataset.start = detail.start;
       elements.detailContent.dataset.end = detail.end;
     } catch (error) {
+      if (state.selectedId !== eventId) return;
       elements.detailContent.innerHTML = `<p>${escapeHtml(error.message)}</p>`;
     }
     scheduleRender();
@@ -1379,6 +1499,9 @@
     if (detail.topics.length) {
       sections.push(`<div class="detail-section"><h3>Topics</h3><div class="detail-chips">${detail.topics.map((topic) => chip("topic", topic, topic)).join("")}</div></div>`);
     }
+    if (detail.histories?.length) {
+      sections.push(`<div class="detail-section"><h3>History by country</h3><div class="detail-chips">${detail.histories.map((name) => chip("history", name, name)).join("")}</div></div>`);
+    }
     const sourceLinks = [];
     if (detail.permanentUrl) {
       sourceLinks.push(linkItem(`${detail.sourceName}${detail.section ? ` › ${detail.section}` : ""}`, detail.sourceUrl));
@@ -1411,8 +1534,10 @@
     state.loaded = null;
     scheduleFetch(true);
     scheduleHashUpdate();
-    if ((type === "parent" || type === "period") && Number.isFinite(start) && Number.isFinite(end)) {
+    if (["parent", "period", "subject"].includes(type) && Number.isFinite(start) && Number.isFinite(end)) {
       showRange(start, end);
+    } else if (type === "history" && (state.viewSpan > HUMAN_SCALE_YEARS * DAYS_PER_YEAR || state.viewStart + state.viewSpan < HUMAN_HISTORY_START_DAY)) {
+      showNamedView("human");
     }
   }
 
@@ -1426,8 +1551,9 @@
   }
 
   function renderFilterChips() {
-    document.querySelectorAll("[data-topic]").forEach((button) => {
-      button.setAttribute("aria-pressed", String(state.filters.topic === button.dataset.topic));
+    document.querySelectorAll("[data-topic], [data-history]").forEach((button) => {
+      const type = button.dataset.history ? "history" : "topic";
+      button.setAttribute("aria-pressed", String(state.filters[type] === button.dataset[type]));
     });
     elements.activeFilters.innerHTML = FILTER_TYPES.filter((type) => state.filters[type])
       .map(
@@ -1459,47 +1585,164 @@
   }
 
   function facetOptionsHtml(data) {
+    const query = elements.searchInput.value.trim().toLowerCase().replace(/\s+/g, " ");
+    const count = (item) => `${item.count.toLocaleString("en-US")} ${item.count === 1 ? "event" : "events"}`;
+    const parents = new Set(data.parents.map((item) => item.label.toLowerCase()));
+    const periods = data.periods.filter((item) => !parents.has(item.label.toLowerCase()));
+    const periodIds = new Set(periods.map((item) => item.value));
+    const events = data.events.filter((item) => !periodIds.has(item.value) && !parents.has(item.label.toLowerCase()));
+    const broad = data.topics.length > 0 || query.length < 3;
+    const limit = broad ? 2 : query.includes(" ") ? 6 : 4;
+    const discover = data.discover || [];
+    const onlineIds = new Set(discover.map((item) => item.value));
+    const local = (items) => items.filter((item) => !onlineIds.has(item.value)).slice(0, limit);
     const groups = [
-      ["Larger events", data.parents, (item) => `${item.count.toLocaleString("en-US")} events`],
-      ["People", data.people, (item) => `${item.count.toLocaleString("en-US")} events`],
-      ["Topics", data.topics, (item) => `${item.count.toLocaleString("en-US")} events`],
-      ["Periods", data.periods, (item) => item.detail],
+      ["Topics", data.topics.filter((item) => item.type === "topic"), count],
+      ["History by country", data.topics.filter((item) => item.type === "history"), count],
+      ["Larger events", data.parents.slice(0, limit), count],
+      ["People", local(data.people), count],
+      ["Subjects", local(data.subjects || []), count],
+      ["From Wikidata", discover, () => "Load dates"],
+      ["Periods", periods.slice(0, limit), (item) => item.detail],
+      ["Events", events.slice(0, limit), (item) => item.detail],
     ];
+    const rank = ([, items]) => {
+      if (items[0]?.type === "discover" && data.topics.length) return 1;
+      if (items.some((item) => item.label.toLowerCase() === query)) return 4;
+      if (items[0]?.type === "topic" || items[0]?.type === "history") return items[0] === data.topics[0] ? 3.5 : 3;
+      if (items[0]?.type === "discover") return 1.5;
+      if (items.some((item) => item.label.toLowerCase().startsWith(query))) return 2;
+      return items.some((item) => item.label.toLowerCase().includes(" " + query)) ? 1 : 0;
+    };
+    groups.sort((a, b) => rank(b) - rank(a));
     const html = [];
     for (const [title, items, meta] of groups) {
       if (!items.length) continue;
       html.push(`<div class="search-group">${title}</div>`);
       for (const item of items) {
         const bounds = item.start !== undefined && item.start !== null ? ` data-start="${item.start}" data-end="${item.end}"` : "";
-        const description = item.type !== "period" && item.detail ? `<small>${escapeHtml(item.detail)}</small>` : "";
+        const description = item.detail && (item.type === "discover" || (item.count && !broad)) ? `<small>${escapeHtml(item.detail)}</small>` : "";
         html.push(
-          `<button type="button" role="option" class="search-option" data-filter-type="${item.type}" data-value="${escapeHtml(item.value)}" data-label="${escapeHtml(item.label)}"${bounds}><span class="option-label">${escapeHtml(item.label)}${description}</span><span class="option-meta">${escapeHtml(meta(item))}</span></button>`,
+          `<button type="button" tabindex="-1" role="option" class="search-option" data-filter-type="${item.type}" data-value="${escapeHtml(item.value)}" data-label="${escapeHtml(item.label)}"${bounds}><span class="option-label">${escapeHtml(item.label)}${description}</span><span class="option-meta">${escapeHtml(meta(item))}</span></button>`,
         );
       }
     }
     return html.join("");
   }
 
-  async function updateSearchResults() {
-    const serial = ++state.facetSerial;
-    const query = elements.searchInput.value.trim();
-    let html = jumpOptionHtml(query);
-    try {
-      const response = await fetch(`api/facets?q=${encodeURIComponent(query)}`);
-      const data = await response.json();
-      if (serial !== state.facetSerial) return;
-      html += facetOptionsHtml(data);
-    } catch (error) {
-      if (serial !== state.facetSerial) return;
-      html += `<div class="search-empty">Could not search events, people or topics.</div>`;
-    }
-    elements.searchResults.innerHTML = html || `<div class="search-empty">Nothing matches. Try a year like 1066, a war, a person, or a topic like Space.</div>`;
+  function canSuggest(query) {
+    return state.online && elements.liveSearch.checked && !document.hidden && query.length >= 3 && query.length <= 100
+      && /\p{L}/u.test(query) && !/@|:\/\//.test(query) && !Calendar.parseJump(query);
+  }
+
+  async function searchRequest(path, q) {
+    const response = await fetch(`api/${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q }),
+    });
+    if (!response.ok) throw new Error();
+    return response.json();
+  }
+
+  function showSuggestions(html, chooseFirst = false) {
+    elements.searchResults.innerHTML = html || '<div class="search-empty">No matches. Try another name or date.</div>';
+    const options = elements.searchResults.querySelectorAll(".search-option");
+    options.forEach((option, index) => {
+      option.id = `search-option-${index}`;
+      option.tabIndex = -1;
+    });
+    elements.searchResults.scrollTop = 0;
+    elements.searchResults.removeAttribute("aria-busy");
     elements.searchResults.hidden = false;
     elements.searchInput.setAttribute("aria-expanded", "true");
     state.activeOption = -1;
+    if (chooseFirst && options.length) chooseSearchOption(options[0]);
+  }
+
+  async function updateSearchResults(chooseFirst = false) {
+    clearTimeout(state.facetTimer);
+    const serial = ++state.facetSerial;
+    const query = elements.searchInput.value.trim();
+    const jump = jumpOptionHtml(query);
+    let data = { parents: [], people: [], topics: [], periods: [], events: [] };
+    let warning = "";
+    try {
+      const response = await fetch(`api/facets?q=${encodeURIComponent(query)}`);
+      if (!response.ok) throw new Error();
+      data = await response.json();
+      if (serial !== state.facetSerial) return;
+    } catch (error) {
+      if (serial !== state.facetSerial) return;
+      warning = '<div class="search-empty">Local search unavailable.</div>';
+    }
+    const local = jump + facetOptionsHtml(data);
+    if (!canSuggest(query)) {
+      const hint = !query && state.online && elements.liveSearch.checked
+        ? '<div class="search-empty">Live suggestions send searches to Wikidata. Change this in Sources &amp; data.</div>' : "";
+      return showSuggestions(local + warning + hint, chooseFirst);
+    }
+    const exact = [...data.parents, ...data.events, ...data.periods, ...data.topics]
+      .some((item) => item.label.toLowerCase() === query.toLowerCase());
+    if (chooseFirst && (exact || data.topics.length)) return showSuggestions(local, true);
+    showSuggestions(local + warning + '<div class="search-empty" role="status" data-searching>Searching Wikidata…</div>');
+    state.facetTimer = setTimeout(async () => {
+      if (serial !== state.facetSerial || !canSuggest(query)) return;
+      try {
+        const { items } = await searchRequest("suggest", query);
+        if (serial !== state.facetSerial) return;
+        if (state.activeOption !== -1) return elements.searchResults.querySelector("[data-searching]")?.remove();
+        const known = new Set([...data.parents, ...data.periods, ...data.events].map((item) => item.label.toLowerCase()));
+        data.discover = items.filter((item) => !known.has(item.label.toLowerCase())).slice(0, data.topics.length ? 2 : 4);
+        showSuggestions(facetOptionsHtml(data) + warning, chooseFirst);
+      } catch {
+        if (serial !== state.facetSerial) return;
+        if (state.activeOption !== -1) return elements.searchResults.querySelector("[data-searching]")?.remove();
+        showSuggestions(local + '<div class="search-empty">Wikidata unavailable. Showing saved matches only.</div>');
+      }
+    }, chooseFirst ? 0 : 380);
+  }
+
+  async function discoverSubject(qid, label) {
+    const serial = ++state.facetSerial;
+    elements.searchResults.querySelector("[data-failure]")?.remove();
+    const previous = elements.searchResults.innerHTML;
+    const restore = (message) => showSuggestions(`<div class="search-empty" role="status" data-failure>${escapeHtml(message)}</div>` + previous);
+    elements.searchInput.removeAttribute("aria-activedescendant");
+    showSuggestions(`<div class="search-empty" role="status">Finding dates for ${escapeHtml(label)}…</div>`);
+    try {
+      const result = await searchRequest("discover", qid);
+      if (serial !== state.facetSerial) return;
+      if (!result.count) {
+        restore(`No usable dates for ${label}. Try a related event or person.`);
+        return;
+      }
+      elements.searchInput.value = "";
+      closeSearchResults();
+      elements.searchInput.blur();
+      if (state.selectedId) closeDetail();
+      state.filters = {};
+      state.filterLabels = {};
+      state.childCounts.key = null;
+      state.listKey = null;
+      state.overview = null;
+      loadMeta();
+      applyFilter("subject", qid, label);
+      if (result.event) {
+        zoomToEvent(result.start, result.end);
+        selectEvent(result.event);
+      } else {
+        showRange(result.start, result.end);
+      }
+    } catch {
+      if (serial === state.facetSerial) restore("Could not load dates. Choose a result to retry.");
+    }
   }
 
   function closeSearchResults() {
+    clearTimeout(state.facetTimer);
+    state.facetSerial++;
+    state.activeOption = -1;
+    elements.searchInput.removeAttribute("aria-activedescendant");
+    elements.searchResults.removeAttribute("aria-busy");
     elements.searchResults.hidden = true;
     elements.searchInput.setAttribute("aria-expanded", "false");
   }
@@ -1511,10 +1754,17 @@
   }
 
   function chooseSearchOption(option) {
+    if (option.dataset.filterType === "discover") return discoverSubject(option.dataset.value, option.dataset.label);
+    if (state.selectedId) closeDetail();
     if (option.dataset.jumpDay !== undefined) {
       const day = parseFloat(option.dataset.jumpDay);
       const span = parseFloat(option.dataset.jumpSpan);
       animateTo(day - span / 2, span, 700);
+    } else if (option.dataset.filterType === "event") {
+      const start = Number(option.dataset.start);
+      const end = Number(option.dataset.end);
+      zoomToEvent(start, end);
+      selectEvent(option.dataset.value);
     } else {
       activateFilterButton(option);
     }
@@ -1673,15 +1923,35 @@
   }
 
   function attachControlHandlers() {
+    try { elements.liveSearch.checked = localStorage.getItem("wikitimeline-search") !== "off"; } catch (_) {}
+    elements.liveSearch.addEventListener("change", () => {
+      try { localStorage.setItem("wikitimeline-search", elements.liveSearch.checked ? "on" : "off"); } catch (_) {}
+    });
+    try { elements.loadNearby.checked = localStorage.getItem("wikitimeline-nearby") !== "off"; } catch (_) {}
+    elements.loadNearby.addEventListener("change", () => {
+      try { localStorage.setItem("wikitimeline-nearby", elements.loadNearby.checked ? "on" : "off"); } catch (_) {}
+      state.loaded = null;
+      scheduleFetch(true);
+    });
+    document.addEventListener("visibilitychange", () => {
+      clearTimeout(state.fetchTimer);
+      if (!document.hidden) {
+        state.loaded = null;
+        scheduleFetch(true);
+      }
+    });
     elements.detailLevel.addEventListener("input", () => {
       setDetail(Number(elements.detailLevel.value));
       scheduleFetch();
       scheduleHashUpdate();
     });
-    elements.searchInput.addEventListener("focus", updateSearchResults);
+    elements.searchInput.addEventListener("focus", () => updateSearchResults());
     elements.searchInput.addEventListener("input", () => {
       clearTimeout(state.facetTimer);
-      state.facetTimer = setTimeout(updateSearchResults, 120);
+      state.facetSerial++;
+      elements.searchInput.removeAttribute("aria-activedescendant");
+      elements.searchResults.setAttribute("aria-busy", "true");
+      state.facetTimer = setTimeout(updateSearchResults, 90);
     });
     elements.searchInput.addEventListener("keydown", (event) => {
       const options = [...elements.searchResults.querySelectorAll(".search-option")];
@@ -1690,12 +1960,28 @@
         elements.searchInput.blur();
         return;
       }
+      if (elements.searchResults.hidden || elements.searchResults.hasAttribute("aria-busy")) {
+        if (event.key === "Enter" && elements.searchInput.value.trim()) {
+          event.preventDefault();
+          updateSearchResults(true);
+        }
+        return;
+      }
+      if (event.key === "Enter" && state.activeOption === -1 && elements.searchResults.querySelector("[data-searching]")) {
+        event.preventDefault();
+        updateSearchResults(true);
+        return;
+      }
       if (!options.length) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const direction = event.key === "ArrowDown" ? 1 : -1;
-        state.activeOption = (state.activeOption + direction + options.length) % options.length;
-        options.forEach((option, index) => option.classList.toggle("is-active", index === state.activeOption));
+        state.activeOption = state.activeOption < 0 && direction < 0 ? options.length - 1 : (state.activeOption + direction + options.length) % options.length;
+        options.forEach((option, index) => {
+          option.classList.toggle("is-active", index === state.activeOption);
+          option.setAttribute("aria-selected", String(index === state.activeOption));
+        });
+        elements.searchInput.setAttribute("aria-activedescendant", options[state.activeOption].id);
         options[state.activeOption].scrollIntoView({ block: "nearest" });
       } else if (event.key === "Enter") {
         event.preventDefault();
@@ -1704,10 +1990,11 @@
     });
     elements.searchResults.addEventListener("mousedown", (event) => event.preventDefault());
     elements.searchResults.addEventListener("click", (event) => {
+      if (elements.searchResults.hasAttribute("aria-busy")) return;
       const option = event.target.closest(".search-option");
       if (option) chooseSearchOption(option);
     });
-    elements.searchInput.addEventListener("blur", () => setTimeout(closeSearchResults, 120));
+    elements.searchInput.addEventListener("blur", closeSearchResults);
 
     elements.activeFilters.addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove-filter]");
@@ -1724,10 +2011,10 @@
       if (event.target.closest("[data-action='zoom-to-event']")) {
         const start = parseFloat(elements.detailContent.dataset.start);
         const end = parseFloat(elements.detailContent.dataset.end);
-        if (end - start < 2) {
-          animateTo(start - 10, 21);
-        } else {
-          showRange(start, end, 0.15);
+        zoomToEvent(start, end);
+        if (window.matchMedia("(max-width: 860px)").matches) {
+          closeDetail();
+          setListOpen(false);
         }
       }
     });
@@ -1763,8 +2050,13 @@
     const today = state.maxDay;
     if (name === "all") return [state.minDay, state.maxDay];
     if (name === "earth") return [Calendar.daysFromCivil(-4700000000, 1, 1), today];
-    if (name === "ww2") return [Calendar.daysFromCivil(1939, 1, 1), Calendar.daysFromCivil(1946, 1, 1)];
-    return [Calendar.daysFromCivil(-3499, 1, 1), today];
+    if (name === "modern") return [MODERN_START_DAY, today];
+    return [HUMAN_HISTORY_START_DAY, today];
+  }
+
+  function atNamedView(name) {
+    const [start, end] = namedViewRange(name);
+    return Math.abs(state.viewStart - start) < 1 && Math.abs(state.viewSpan - (end - start)) < 1;
   }
 
   function showNamedView(name) {
@@ -1778,24 +2070,45 @@
     return Number.isNaN(date.getTime()) ? text : date.toLocaleString();
   }
 
+  function renderHistories() {
+    const query = elements.countrySearch.value.trim().toLowerCase();
+    const names = elements.countrySearch.hidden ? state.histories.slice(0, 3).sort((a, b) => a.name.localeCompare(b.name))
+      : state.histories.filter((item) => item.name.toLowerCase().includes(query) || item.country.toLowerCase().includes(query))
+        .sort((a, b) => a.country.localeCompare(b.country));
+    const buttons = names.map(({ name }) => `<button type="button" data-history="${escapeHtml(name)}" aria-pressed="${state.filters.history === name}">${escapeHtml(name)}</button>`);
+    elements.histories.innerHTML = buttons.join("") || '<span class="search-empty">No saved matches. Try the main search.</span>';
+    elements.histories.scrollTop = 0;
+  }
+
   async function loadMeta() {
     try {
       const response = await fetch("api/meta");
       const meta = await response.json();
+      state.online = !!meta.live;
+      elements.liveSearch.parentElement.hidden = !state.online;
+      const histories = meta.histories || [];
+      elements.histories.parentElement.hidden = !histories.length;
+      elements.moreHistories.hidden = histories.length <= 3;
+      if (histories.join("|") !== state.histories.map((item) => item.name).join("|")) {
+        state.histories = histories.map((name) => ({ name, country: meta.countryNames?.[name] || name }));
+        renderHistories();
+      }
+      elements.loadNearby.parentElement.hidden = !meta.live;
       if (meta.first) state.minDay = meta.first.day;
       if (meta.totalEvents === 0) {
         elements.summary.textContent = "This timeline has no events yet.";
       } else {
         const pages = meta.yearPages.length;
         elements.summary.textContent = `${meta.totalEvents.toLocaleString("en-US")} events · ${meta.first.label} to ${meta.last.label}`;
-        elements.summary.title = `${meta.wikidataItems.toLocaleString("en-US")} Wikidata items and ${pages} Wikipedia year page${pages === 1 ? "" : "s"}`;
+        elements.summary.title = `${meta.wikidataItems.toLocaleString("en-US")} Wikidata items, ${meta.timelinePages} Wikipedia timelines and ${pages} year pages`;
       }
       const lastSync = formatTimestamp(meta.lastSync);
       const snapshot = formatTimestamp(meta.starterSnapshot);
       elements.syncStatus.textContent = (lastSync
         ? `Last successful sync with Wikimedia: ${lastSync}`
         : `Not synced yet${snapshot ? ` · starter data captured ${snapshot}` : ""}`)
-        + (meta.live ? " · Wikipedia timelines and year pages load on demand" : "");
+        + (meta.live ? " · Wikipedia timelines and year pages load on demand" : " · Offline mode")
+        + ` · ${meta.timelinePages} timelines and ${meta.yearPages.length.toLocaleString("en-US")} year pages saved`;
     } catch (error) {
       elements.summary.textContent = "Could not reach the WikiTimeline server.";
     }
@@ -1836,6 +2149,10 @@
       if (event.key === "Escape" && elements.explorer.classList.contains("is-open")) setExplorerOpen(false);
     });
     window.matchMedia("(max-width: 860px)").addEventListener("change", () => setExplorerOpen(false));
+    const extraTopics = document.getElementById("extra-topics");
+    const primary = new Set([...document.querySelectorAll("[data-topic]")].map((button) => button.dataset.topic));
+    extraTopics.innerHTML = Object.keys(TOPIC_COLOR_VARIABLES).filter((topic) => !primary.has(topic))
+      .map((topic) => `<button type="button" data-topic="${escapeHtml(topic)}"><i class="topic-dot" aria-hidden="true" style="background:${topicColor(topic)}"></i>${escapeHtml(topic)}</button>`).join("");
     document.querySelectorAll("[data-topic]").forEach((button) => {
       button.setAttribute("aria-pressed", "false");
       button.addEventListener("click", () => {
@@ -1845,9 +2162,28 @@
         setExplorerOpen(false);
       });
     });
-    document.getElementById("more-topics").addEventListener("click", () => {
+    document.getElementById("more-topics").addEventListener("click", (event) => {
+      extraTopics.hidden = !extraTopics.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!extraTopics.hidden));
+      event.currentTarget.textContent = extraTopics.hidden ? "Show all topics" : "Fewer topics";
+      if (!extraTopics.hidden) extraTopics.querySelector("button").focus();
+    });
+    elements.histories.addEventListener("click", (event) => {
+      const name = event.target.closest("[data-history]")?.dataset.history;
+      if (!name) return;
+      if (state.filters.history === name) removeFilter("history");
+      else applyFilter("history", name, name);
       setExplorerOpen(false);
-      elements.searchInput.focus();
+    });
+    elements.countrySearch.addEventListener("input", renderHistories);
+    elements.moreHistories.addEventListener("click", () => {
+      const expanded = elements.countrySearch.hidden;
+      elements.countrySearch.hidden = !expanded;
+      elements.countrySearch.value = "";
+      elements.moreHistories.setAttribute("aria-expanded", String(expanded));
+      elements.moreHistories.textContent = expanded ? "Fewer countries" : "Find a country";
+      renderHistories();
+      if (expanded) elements.countrySearch.focus();
     });
     document.querySelectorAll("[data-dialog]").forEach((button) => {
       button.addEventListener("click", () => document.getElementById(button.dataset.dialog).showModal());

@@ -80,6 +80,66 @@ PLACE_EXCEPTIONS = ["war", "battle", "empire", "revolution"]
 
 TOPIC_ORDER = [name for name, _ in TOPIC_RULES] + ["Lives"]
 
+HISTORIES = {
+    "American history": ("United States", "American", "Americans", "US", "USA", "U.S.", "Thirteen Colonies",
+                         "Confederate States", "Continental Congress", "Abraham Lincoln", "George Washington",
+                         "Washington, D.C.", "New York City", "Pearl Harbor", "Gettysburg"),
+    "Argentine history": ("Argentina", "Argentine", "Argentinian"),
+    "Australian history": ("Australia", "Australian", "Australians"),
+    "Brazilian history": ("Brazil", "Brazilian", "Brazilians"),
+    "British history": ("United Kingdom", "Britain", "British", "UK", "England", "English", "Scotland", "Wales", "London"),
+    "Canadian history": ("Canada", "Canadian", "Canadians"),
+    "Chinese history": ("China", "Chinese", "Beijing", "Qing dynasty", "Ming dynasty"),
+    "Dutch history": ("Netherlands", "Dutch", "Holland"),
+    "Egyptian history": ("Egypt", "Egyptian", "Egyptians"),
+    "French history": ("France", "French", "Paris"),
+    "German history": ("Germany", "German", "Germans", "Prussia", "Prussian", "Berlin"),
+    "Greek history": ("Greece", "Greek", "Greeks", "Athens"),
+    "Indian history": ("India", "Indian", "Indians", "Delhi", "Mughal Empire"),
+    "Indonesian history": ("Indonesia", "Indonesian"),
+    "Iranian history": ("Iran", "Iranian", "Persia", "Persian"),
+    "Irish history": ("Ireland", "Irish"),
+    "Italian history": ("Italy", "Italian", "Italians"),
+    "Japanese history": ("Japan", "Japanese", "Tokyo"),
+    "Korean history": ("Korea", "Korean", "Koreans", "Joseon"),
+    "Mexican history": ("Mexico", "Mexican", "Mexicans"),
+    "Nigerian history": ("Nigeria", "Nigerian"),
+    "Polish history": ("Poland", "Polish"),
+    "Portuguese history": ("Portugal", "Portuguese"),
+    "Russian history": ("Russia", "Russian", "Russians", "Moscow"),
+    "South African history": ("South Africa", "South African", "South Africans"),
+    "Spanish history": ("Spain", "Spanish", "Spaniards"),
+    "Turkish history": ("Turkey", "Turkish", "Türkiye", "Ottoman Empire"),
+    "Ukrainian history": ("Ukraine", "Ukrainian", "Ukrainians"),
+    "Vietnamese history": ("Vietnam", "Vietnamese"),
+}
+
+HISTORY_TERMS = {term: name for name, terms in HISTORIES.items() for term in terms}
+
+
+def country_histories(entities):
+    return {
+        qid: HISTORY_TERMS.get(item["enwiki_title"]) or HISTORY_TERMS.get(item["label"], "History of " + item["label"])
+        for qid, item in entities.items()
+        if item["label"] and ("Q6256" in item["classes"] or "Q3624078" in item["classes"])
+    }
+
+
+def is_history(name):
+    return name in HISTORIES or name.startswith("History of ")
+
+
+HISTORY_PATTERN = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, HISTORY_TERMS)) + r")(?!\w)")
+AMBIGUOUS_TERMS = re.compile(
+    r"\b(?:(?:North|South|Central|Latin|Native|Pan)[ -]Americans?|(?:West|East) Indians?"
+    r"|Indian (?:Ocean|Wars|Territory)|English (?:language|Channel)|French language|New England|New Mexico)\b"
+)
+
+
+def histories_for_text(text):
+    text = AMBIGUOUS_TERMS.sub("", text.replace("American Indian", "American Indigenous"))
+    return {HISTORY_TERMS[match[0]] for match in HISTORY_PATTERN.finditer(text)}
+
 
 def keyword_matches(text, keyword):
     if len(keyword) <= 4:

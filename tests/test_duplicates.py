@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-from wikitimeline import database, derive, server, wikidata_events
+from wikitimeline import database, derive, server, timescale, wikidata_events
 from tests.test_pipeline import item_value, statement, time_value
 
 
@@ -87,6 +87,19 @@ class DuplicateTests(unittest.TestCase):
         self.assertEqual(detail["people"][0]["role"], "mentioned")
         result = server.events_in_view(self.connection, {"start": [str(detail["start"])], "end": [str(detail["end"]+1)], "person": ["Q900"]})
         self.assertIn(canonical, [item["id"] for item in result["points"]])
+
+    def test_launch_merges_same_day_descriptions_and_keeps_other_mission_events(self):
+        self.labels["Q797476"] = "rocket launch"
+        self.save({"id": "Q900", "label": "Example Mission", "claims": {
+            "P619": [statement("launch", self.date())],
+            "P793": [self.significant("rocket", "Q797476"), self.significant("other", "Q904")],
+        }})
+        events = [dict(id=f"enwiki:{i}", source_key="enwiki:2022", kind="year_entry", title=title,
+                       start=timescale.HistoricalDate(2022, 9, 8, 11), links=[("Q900", "mentioned")])
+                  for i, title in enumerate(["Example Mission lifts off", "Example Mission sends a signal"])]
+        database.replace_source_events(self.connection, "enwiki:2022", "enwiki_year", "2022", 7, events)
+        derive.rebuild_derived(self.connection, log=lambda _: None)
+        self.assertEqual(self.aliases(), {"enwiki:0": "wikidata:Q900:launch", "wikidata:Q900$rocket:P585": "wikidata:Q900:launch"})
 
     def test_existing_databases_upgrade_only_once(self):
         self.save(self.person)

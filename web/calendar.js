@@ -179,7 +179,7 @@ const Calendar = (() => {
 
   function yearFromParts(numberText, eraText) {
     const value = parseInt(numberText.replace(/,/g, ""), 10);
-    if (!Number.isFinite(value) || value === 0) return null;
+    if (!Number.isSafeInteger(value) || value === 0 || value > 13800000000) return null;
     const era = (eraText || "").toLowerCase().replace(/\./g, "");
     if (era === "bce" || era === "bc") return -value;
     return value;
@@ -188,17 +188,19 @@ const Calendar = (() => {
   function parseJump(text) {
     const input = text.trim().toLowerCase().replace(/\s+/g, " ");
     if (!input) return null;
-    let match = input.match(/^([\d.,]+) ?(billion|bn|b|million|m|thousand|k|ga|ma|ka|bya|mya|kya)( years?)?( ago)?$/);
+    let match = input.match(/^([\d,]+(?:\.\d+)?) ?(billion|bn|b|million|m|thousand|k|ga|ma|ka|bya|mya|kya)( years?)?( ago)?$/);
     if (match) {
       const amount = parseFloat(match[1].replace(/,/g, ""));
       const scale = { billion: 1e9, bn: 1e9, b: 1e9, ga: 1e9, bya: 1e9, million: 1e6, m: 1e6, ma: 1e6, mya: 1e6, thousand: 1e3, k: 1e3, ka: 1e3, kya: 1e3 }[match[2]];
       const yearsAgo = amount * scale;
+      if (!(yearsAgo > 0 && yearsAgo <= 13800000000)) return null;
       const day = daysFromCivil(Math.round(PRESENT_YEAR - yearsAgo), 1, 1);
       return { day, spanDays: Math.max(yearsAgo * 0.25, 2000) * DAYS_PER_YEAR };
     }
     match = input.match(/^([\d,]+) years ago$/);
     if (match) {
       const yearsAgo = parseInt(match[1].replace(/,/g, ""), 10);
+      if (!(yearsAgo > 0 && yearsAgo <= 13800000000)) return null;
       const day = daysFromCivil(PRESENT_YEAR - yearsAgo, 1, 1);
       return { day, spanDays: Math.max(yearsAgo * 0.25, 20) * DAYS_PER_YEAR };
     }
@@ -232,7 +234,8 @@ const Calendar = (() => {
     }
     match = input.match(/^-(\d+)$/);
     if (match) {
-      const year = -parseInt(match[1], 10);
+      const year = -yearFromParts(match[1]);
+      if (!year) return null;
       const start = daysFromCivil(astronomicalFromHistorical(year), 1, 1);
       return { day: start + 182, spanDays: 3 * DAYS_PER_YEAR };
     }
@@ -241,7 +244,9 @@ const Calendar = (() => {
 
   function dayTarget(year, month, day) {
     if (year === null || month < 1 || month > 12 || day < 1 || day > 31) return null;
-    return { day: daysFromCivil(astronomicalFromHistorical(year), month, day) + 0.5, spanDays: 21 };
+    const start = daysFromCivil(astronomicalFromHistorical(year), month, day);
+    if (civilFromDays(start).day !== day) return null;
+    return { day: start + 0.5, spanDays: 21 };
   }
 
   return {

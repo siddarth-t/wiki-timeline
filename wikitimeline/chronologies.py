@@ -1,7 +1,7 @@
 import hashlib
 import re
 
-from . import database, timescale, wikitext, yearpages
+from . import database, timescale, wikimedia, wikitext, yearpages
 
 BIG_BANG = 13_787_000_000
 COSMOS = "Chronology of the universe"
@@ -111,12 +111,14 @@ def table_entry(page, cells):
 
 def entries(page, text):
     section = ""
+    parent_date = ""
     precambrian = False
     cells = []
     for line in wikitext.remove_markup_noise(text).splitlines():
         line = line.strip()
         heading = HEADING.fullmatch(line)
         if heading:
+            parent_date = ""
             section = wikitext.to_plain_text(heading[1])
             if page == EARTH and section in ("Precambrian Supereon", "Phanerozoic Eon"):
                 precambrian = section == "Precambrian Supereon"
@@ -133,11 +135,18 @@ def entries(page, text):
                     break
             elif line.startswith("|") and not line.startswith("|+"):
                 cells.extend(cell.strip() for cell in line[1:].split("||"))
-        elif line.startswith("*") and not line.startswith("**"):
+        elif line.startswith("**"):
+            if parent_date and not line.startswith("***"):
+                yield section, section, parent_date + " " + line[2:].strip()
+        elif line.startswith("*"):
+            parent_date = ""
             body = line[1:].strip()
             if page == EARTH:
                 parts = re.split(r"\s+[–—-]\s+", body, maxsplit=1)
             elif section.isdigit() and len(section) == 4:
+                if body.endswith(":") and yearpages.parse_leading_date(body):
+                    parent_date = body
+                    continue
                 parts = [section, body]
             else:
                 parts = body.split(":", 1)
@@ -156,20 +165,25 @@ def parse(page, revision, text):
         dates = parse_dates(label, page)
         if not dates:
             continue
-        description = wikitext.to_plain_text(body)
-        if description.endswith((" of", " and", " to", " the", " in", " including", " out")):
-            continue
-        if len(description) < 6 or any(token in description for token in ("[[", "{{", "]]", "}}", "File:")):
-            continue
         start, end = dates
+        description = wikitext.to_plain_text(body)
         if section.isdigit() and len(section) == 4:
-            parsed = yearpages.parse_leading_date(body)
-            if parsed and not parsed.end_day and parsed.remainder.lstrip().startswith(":"):
+            parsed = yearpages.parse_leading_date(description)
+            if parsed and parsed.remainder.lstrip().startswith(":"):
                 start = yearpages.build_date(start.year, parsed.start_month, parsed.start_day,
                                              timescale.PRECISION_YEAR, timescale.GREGORIAN)
                 if not start:
                     continue
-                description = wikitext.to_plain_text(parsed.remainder.lstrip()[1:])
+                if parsed.end_day:
+                    end = yearpages.build_date(start.year, parsed.end_month, parsed.end_day,
+                                               timescale.PRECISION_YEAR, timescale.GREGORIAN)
+                    if not end or (end.month, end.day) < (start.month, start.day):
+                        continue
+                description = parsed.remainder.lstrip()[1:].strip()
+        if description.endswith((" of", " and", " to", " the", " in", " including", " out")):
+            continue
+        if len(description) < 6 or any(token in description for token in ("[[", "{{", "]]", "}}", "File:", "|")):
+            continue
         title = description.split(":")[0] if page == COSMOS else yearpages.make_title(description)
         if page == GALAXIES:
             title = description.split(" was emitted")[0]
@@ -191,19 +205,37 @@ def date_label(row):
         return timescale.format_year(year)
 
     if row["start_precision"] > timescale.PRECISION_YEAR:
-        return timescale.format_date(database.row_to_date(row, "start"))
+        return timescale.format_range(database.row_to_date(row, "start"), database.row_to_date(row, "end"))
     result = label(row["start_year"])
     if row["end_year"] is not None:
         result += " – " + label(row["end_year"])
     return ("c. " if row["start_year"] < 0 else "") + result
 
 
+def import_timelines(connection, client, refresh=False, log=print):
+    saved = {row[0] for row in connection.execute(
+        "SELECT identifier FROM sources WHERE kind = 'enwiki_timeline' AND status = 'active'"
+    )}
+    titles = [title for title in SOURCES if refresh or title not in saved]
+    pages = wikimedia.fetch_page_wikitext(client, titles)
+    for title in titles:
+        if not pages.get(title):
+            log(f"Skipped unavailable page: {title}")
+            continue
+        try:
+            count = store(connection, title, *pages[title])
+        except ValueError as error:
+            log(f"Skipped {title}: {error}")
+            continue
+        log(f"{title}: {count} entries")
+
+
 def store(connection, page, revision, text):
     events = list(parse(page, revision, text))
     if not events:
         raise ValueError(f"No recognized dates in {page}")
-    database.replace_source_events(connection, "enwiki:" + page, "enwiki_timeline", page, revision, events)
-    return len(events)
+    count, _ = database.replace_source_events(connection, "enwiki:" + page, "enwiki_timeline", page, revision, events)
+    return count
 
 
 # Match specific events across chronologies with different wording and rounded ages.
@@ -225,13 +257,13 @@ ALIASES = {
 
 def duplicates(connection):
     rows = connection.execute(
-        "SELECT id, title, start_year, end_year, start_month, start_dom FROM events WHERE kind = 'timeline_entry' ORDER BY id"
+        "SELECT id, title, start_year, end_year, start_month, start_dom, end_month, end_dom FROM events WHERE kind = 'timeline_entry' ORDER BY id"
     ).fetchall()
     if not rows:
         return {}
     known = {}
     for row in connection.execute(
-        "SELECT id, title, start_year, end_year, start_month, start_dom FROM events WHERE kind != 'timeline_entry' ORDER BY id"
+        "SELECT id, title, start_year, end_year, start_month, start_dom, end_month, end_dom FROM events WHERE kind != 'timeline_entry' ORDER BY id"
     ):
         known.setdefault((row["title"].casefold(), *row[2:]), row["id"])
     result = {}

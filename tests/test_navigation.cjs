@@ -16,7 +16,7 @@ function load() {
     document: {
       getElementById(id) {
         if (!elements.has(id)) elements.set(id, {
-          handlers: {}, classList: { add() {}, remove() {} },
+          handlers: {}, classList: { add() {}, remove() {} }, removeAttribute() {}, setAttribute() {},
           addEventListener(name, fn) { this.handlers[name] = fn; },
           getBoundingClientRect: () => ({ left: 0, width: 800 }),
           setPointerCapture() {}, contains(target) { return target === this; },
@@ -29,12 +29,62 @@ function load() {
   vm.createContext(context);
   const root = path.resolve(__dirname, "../web");
   for (const file of ["calendar.js", "periods.js", "app.js"]) {
-    const code = fs.readFileSync(path.join(root, file), "utf8").replace("  start();", "  globalThis.app = { state, elements, renderDetail, attachOverviewHandlers, clampView, resizeViewEdge, renderOverview, setView, readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, animateMarker, retireElement, reuseElement, elementCache }; ");
+    const code = fs.readFileSync(path.join(root, file), "utf8").replace("  start();", `  globalThis.app = {
+      state, elements, renderDetail, attachOverviewHandlers, clampView, resizeViewEdge, renderOverview, setView,
+      readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, layoutSpans, animateMarker,
+      retireElement, reuseElement, elementCache, Calendar, zoomToEvent, goToUnit, headingForView, facetOptionsHtml,
+      renderAllEvents, closeSearchResults, updateSearchResults, namedViewRange, currentUnit, unitLabel, childrenOf, fetchEvents,
+      canSuggest, discoverSubject, renderHistories
+    };`);
     vm.runInContext(code, context);
   }
   vm.runInContext("globalThis.periods = Periods;", context);
   return context;
 }
+
+test("the four Explore views narrow from the universe to modern history", () => {
+  const { app } = load();
+  const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
+  const names = [...html.matchAll(/data-view="(\w+)"/g)].map(match => match[1]);
+  assert.deepEqual(names, ["all", "earth", "human", "modern"]);
+  const starts = names.map(name => app.namedViewRange(name)[0]);
+  assert.ok(starts.every((day, i) => !i || day > starts[i - 1]));
+  for (const name of ["earth", "modern"]) {
+    const [start, end] = app.namedViewRange(name);
+    assert.equal(end, app.state.maxDay);
+    app.setView(start, end - start);
+    assert.equal(app.unitLabel(app.currentUnit()), name === "modern" ? "Modern history" : "Earth & life");
+  }
+  const children = app.childrenOf(app.currentUnit());
+  assert.equal(app.unitLabel(children[0]), "1800s");
+  assert.ok(children.at(-1).end >= app.state.maxDay);
+});
+
+test("background downloads poll only when enabled and visible", async () => {
+  const context = load();
+  const { app } = context;
+  context.AbortController = AbortController;
+  app.elements.loadNearby.checked = true;
+  const calls = [], delays = [];
+  context.setTimeout = (_, ms) => delays.push(ms);
+  context.fetch = async url => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ fetching: 0, nearby: url.includes("nearby=1"), prefetchCount: 0 }) };
+  };
+  await app.fetchEvents();
+  assert.match(calls[0], /nearby=1/);
+  assert.equal(app.state.fetching, 0);
+  assert.deepEqual(delays, [12000]);
+  context.document.hidden = true;
+  await app.fetchEvents();
+  assert.doesNotMatch(calls[1], /nearby/);
+  context.document.hidden = false;
+  app.state.loaded = null;
+  app.elements.loadNearby.checked = false;
+  await app.fetchEvents();
+  assert.doesNotMatch(calls[2], /nearby/);
+  assert.equal(delays.length, 1);
+});
 
 test("merged Wikipedia text keeps the author link, revision, license and changes", () => {
   const { app } = load();
@@ -277,4 +327,152 @@ test("period picker searches names and respects the selected regions", () => {
   assert.ok(app.periodChoices("ming").length);
   assert.ok(app.periodChoices("").every(item => item.region === "China"));
   assert.equal(app.periodChoices("tudor").length, 0);
+});
+
+test("calendar search rejects impossible days and malformed ages", () => {
+  const { Calendar } = load().app;
+  for (const text of ["31 April 2020", "1900-02-29", "-0", ". million", "1.2.3 billion"]) {
+    assert.equal(Calendar.parseJump(text), null, text);
+  }
+  assert.ok(Calendar.parseJump("2000-02-29"));
+  assert.ok(Calendar.parseJump("13.8 billion years ago"));
+});
+
+test("one-day navigation excludes the following day, and ancient searches keep context", () => {
+  const { app, window } = load();
+  window.matchMedia = () => ({ matches: true });
+  app.goToUnit({ start: 0, end: 1 });
+  assert.equal(app.headingForView(), "1 January 1970");
+  app.zoomToEvent(0, 0);
+  assert.equal(app.state.viewSpan, 21);
+  const day = app.Calendar.daysFromCivil(-5000000000, 1, 1);
+  app.zoomToEvent(day, day + 364);
+  assert.ok(app.state.viewSpan > 1e8 * app.Calendar.DAYS_PER_YEAR);
+  assert.ok(app.state.viewStart < day && app.state.viewStart + app.state.viewSpan > day);
+});
+
+test("short spans get readable flags and the selected event wins a crowded lane", () => {
+  const { app } = load();
+  const span = { start: 200, end: 209, id: "short", score: 1, title: "Short span", date: "Date" };
+  Object.assign(app.state, { width: 800, height: 150, viewStart: 0, viewSpan: 1000, selectedId: span.id,
+    spans: [span], points: [{ ...span, id: "other", score: 99 }, { ...span, id: "next", start: 1000 }] });
+  const layout = app.layoutSpans();
+  assert.equal(layout.compact.length, 1);
+  const points = app.layoutPoints(8, layout.compact);
+  assert.equal(points.placed[0].event.id, span.id);
+  assert.equal(points.unplaced.length, 1);
+});
+
+test("country lookup finds a generated history or its country name", () => {
+  const { app } = load();
+  app.state.histories = [{ name: "American history", country: "United States" },
+    { name: "History of Peru", country: "Peru" }];
+  app.elements.countrySearch.value = "states";
+  app.renderHistories();
+  assert.match(app.elements.histories.innerHTML, /American history/);
+  assert.doesNotMatch(app.elements.histories.innerHTML, /Peru/);
+  app.elements.countrySearch.value = "peru";
+  app.renderHistories();
+  assert.match(app.elements.histories.innerHTML, /History of Peru/);
+});
+
+test("live suggestions wait for text and respect local-only settings", () => {
+  const { app } = load();
+  app.elements.liveSearch.checked = true;
+  assert.equal(app.canSuggest("Ada Lovelace"), false);
+  app.state.online = true;
+  for (const q of ["ad", "1843", "4 June 1942", "test@example.org", "https://example.org"]) {
+    assert.equal(app.canSuggest(q), false);
+  }
+  assert.equal(app.canSuggest("Ada Lovelace"), true);
+  app.elements.liveSearch.checked = false;
+  assert.equal(app.canSuggest("Ada Lovelace"), false);
+});
+
+test("closing a live search prevents a late import from replacing the view", async () => {
+  const context = load();
+  const { app } = context;
+  app.elements.searchResults.querySelectorAll = () => [];
+  app.elements.searchResults.querySelector = () => null;
+  context.fetch = async () => ({ ok: true, json: async () => ({ count: 2, start: 0, end: 200 }) });
+  const pending = app.discoverSubject("Q123", "Example");
+  app.closeSearchResults();
+  await pending;
+  assert.equal(app.state.filters.subject, undefined);
+  assert.equal(app.elements.searchResults.hidden, true);
+});
+
+test("online matches keep the broad topic first and escape descriptions", () => {
+  const { app } = load();
+  app.elements.searchInput.value = "america";
+  const html = app.facetOptionsHtml({ parents: [], people: [], events: [], periods: [],
+    topics: [{ type: "history", label: "American history", count: 12 }],
+    discover: [{ type: "discover", value: "Q123", label: "America", detail: "<movie>" }] });
+  assert.ok(html.indexOf("American history") < html.indexOf("From Wikidata"));
+  assert.ok(html.includes("&lt;movie&gt;") && html.includes("Load dates"));
+});
+
+test("closing search discards outstanding results", async () => {
+  const context = load();
+  const { app } = context;
+  app.elements.searchInput = { value: "moon", setAttribute() {}, removeAttribute() {} };
+  context.fetch = async () => ({ ok: true, json: async () => ({}) });
+  const pending = app.updateSearchResults();
+  app.closeSearchResults();
+  await pending;
+  assert.equal(app.elements.searchResults.hidden, true);
+  assert.equal(app.elements.searchResults.innerHTML, undefined);
+});
+
+test("search escapes titles and ranks exact matches ahead of related results", () => {
+  const { app } = load();
+  app.elements.searchInput.value = "a & b";
+  const html = app.facetOptionsHtml({ parents: [], people: [], topics: [{ type: "topic", label: "A & B topics", count: 1 }],
+    periods: [], events: [{ type: "event", label: "A & B", value: "x", detail: "<date>", start: 0, end: 1 }] });
+  assert.ok(html.indexOf("Events") < html.indexOf("Topics"));
+  assert.ok(html.includes("A &amp; B") && html.includes("&lt;date&gt;"));
+  assert.ok(html.includes('data-start="0"'));
+});
+
+test("search suggests country history before individual conflicts without repeating the same war", () => {
+  const { app } = load();
+  const war = { label: "American Civil War", start: 1, end: 2 };
+  const data = {
+    topics: [{ type: "history", label: "American history", value: "American history", count: 120 }],
+    parents: [{ ...war, type: "parent", value: "Q1", count: 20 }], people: [],
+    periods: [{ ...war, type: "period", value: "1" }], events: [{ ...war, type: "event", value: "1" }],
+  };
+  app.elements.searchInput.value = "america";
+  const html = app.facetOptionsHtml(data);
+  assert.ok(html.indexOf("American history") < html.indexOf("American Civil War"));
+  assert.equal((html.match(/data-label="American Civil War"/g) || []).length, 1);
+  assert.ok(html.includes('data-filter-type="history"'));
+  app.elements.searchInput.value = "American Civil War";
+  assert.ok(app.facetOptionsHtml(data).indexOf("Larger events") < app.facetOptionsHtml(data).indexOf("History by country"));
+});
+
+test("country and subject filters survive a shared link together", () => {
+  const context = load();
+  context.location.hash = "#history=American+history&topic=War+%26+conflict";
+  context.app.state.filters = context.app.readHash().filters;
+  assert.equal(context.app.filterQuery().toString(), "history=American+history&topic=War+%26+conflict");
+});
+
+test("changing the period resets list pagination and ignores a stale response", async () => {
+  const context = load();
+  const { app } = context;
+  app.elements.listSearch.value = "Apollo";
+  let callback;
+  context.setTimeout = (fn) => { callback = fn; };
+  context.fetch = async () => ({ ok: true, json: async () => ({ items: [], total: 0 }) });
+  app.renderAllEvents();
+  const first = callback();
+  app.state.listOffset = 50;
+  app.state.viewStart = 200;
+  app.renderAllEvents();
+  await first;
+  assert.equal(app.state.listOffset, 0);
+  assert.match(app.elements.eventListItems.innerHTML, /Loading/);
+  await callback();
+  assert.match(app.elements.eventListItems.innerHTML, /No matching/);
 });

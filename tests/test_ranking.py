@@ -207,6 +207,13 @@ class RankingTests(unittest.TestCase):
         result = self.view(-1_000_000_000, 2030, count_start=timescale.days_from_gregorian(-1_000_000_000, 1, 1), count_end=timescale.days_from_gregorian(-10_000_000, 1, 1))
         self.assertEqual(result["points"], [])
 
+    def test_personal_and_battle_summaries_yield_at_wide_scales(self):
+        self.add("A royal visit", 1942, 90, "significant_event")
+        self.add("Battle of Midway", 1942, 52, "timeline_entry", source="enwiki:Timeline of the 20th century")
+        self.add("World War II", 1939, 80, "span", end=1945)
+        self.assertEqual([e["title"] for e in self.view(1000, 2000)["points"]], ["World War II"])
+        self.assertEqual(len(self.view(1940, 1945)["points"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

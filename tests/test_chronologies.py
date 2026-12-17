@@ -85,6 +85,39 @@ class ChronologyTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["start"], timescale.HistoricalDate(1970, 4, 11, 11))
 
+    def test_nested_dates_ranges_and_invalid_entries(self):
+        text = """===[[1970]]===
+* [[April 11]]:
+** A spacecraft launches.
+** Another event is reported.
+* January 25–February 5: A winter festival.
+* February 28–30: Impossible date.
+* December 31–January 1: Ambiguous year.
+* March 15:
+* A separate event."""
+        page = "Timeline of the 20th century"
+        self.assertEqual(chronologies.store(self.db, page, 31, text), 4)
+        rows = self.db.execute("SELECT * FROM events ORDER BY rowid").fetchall()
+        self.assertEqual([server.date_label(r) for r in rows], [
+            "11 April 1970", "11 April 1970", "25 January 1970 – 5 February 1970", "1970"
+        ])
+        self.assertTrue(rows[2]["is_span"])
+        self.assertTrue(all(r["title"] for r in rows))
+
+    def test_saved_timelines_skip_existing_pages_and_survive_failed_refresh(self):
+        page = chronologies.ANCIENT
+        with patch.object(chronologies, "SOURCES", {page: (-3200, 399)}), patch.object(
+            chronologies.wikimedia, "fetch_page_wikitext", return_value={page: (17, "* 2300 BC: An early settlement.")}
+        ) as fetch:
+            chronologies.import_timelines(self.db, None, log=live.ignore)
+            chronologies.import_timelines(self.db, None, log=live.ignore)
+            self.assertEqual(fetch.call_args.args[1], [])
+            fetch.return_value = {page: (18, "#REDIRECT [[Other title]]")}
+            chronologies.import_timelines(self.db, None, refresh=True, log=live.ignore)
+            self.assertEqual(fetch.call_args.args[1], [page])
+        self.assertEqual(server.meta(self.db)["timelinePages"], 1)
+        self.assertEqual(self.db.execute("SELECT source_revision FROM events").fetchone()[0], 17)
+
     def test_cached_pages_are_reused_syncable_and_evictable(self):
         self.db.cache_fetch = True
         fetcher = live.LiveFetcher(":memory:")
