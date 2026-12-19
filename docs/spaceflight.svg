@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="366" viewBox="0 0 960 366">
+  <title>Spaceflight in 1969</title>
+  <desc>Six milestones from the docking of Soyuz 4 and 5 in January to the second crewed Moon landing in November.</desc>
+  <defs>
+    <radialGradient id="night" cx=".7" cy="0" r=".83">
+      <stop stop-color="#213d61"/>
+      <stop offset=".54" stop-color="#101e33"/>
+      <stop offset="1" stop-color="#0c1422"/>
+    </radialGradient>
+    <radialGradient id="moon" cx=".22" cy=".65" r=".74">
+      <stop stop-color="#e2f2ff"/>
+      <stop offset=".45" stop-color="#aac6e4"/>
+      <stop offset=".79" stop-color="#4b6a95"/>
+      <stop offset="1" stop-color="#182c49"/>
+    </radialGradient>
+    <clipPath id="frame"><rect width="960" height="366" rx="14"/></clipPath>
+    <clipPath id="disc"><circle cx="743" cy="-23" r="137"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="960" height="366" fill="url(#night)"/>
+    <g stroke="#ccedff" stroke-linecap="round" stroke-width="1.6">
+      <path opacity=".72" d="M1 200h.1M196 46h.1M22 217h.1M61 22h.1M679 111h.1M234 82h.1M10 179h.1M514 7h.1M86 107h.1M249 82h.1M881 4h.1M535 107h.1M535 35h.1M426 6h.1M873 189h.1M211 17h.1M655 118h.1M51 47h.1M918 297h.1M363 50h.1M433 93h.1M955 207h.1M279 115h.1M884 46h.1M588 63h.1M904 71h.1M355 74h.1M931 132h.1M170 58h.1M241 124h.1M767 118h.1M46 0h.1M622 34h.1M200 55h.1M338 15h.1M286 11h.1M717 72h.1M447 42h.1M45 190h.1M607 68h.1M58 77h.1M920 94h.1M915 133h.1M685 1h.1"/>
+      <path opacity=".8" stroke-width="2" d="M617 33h.1M824 70h.1"/>
+    </g>
+    <path d="M-75 324Q449-49 940 20" fill="none" stroke="#93beec" stroke-dasharray="5 6" opacity=".48"/>
+    <g clip-path="url(#disc)">
+      <circle cx="743" cy="-23" r="137" fill="url(#moon)"/>
+      <path fill="#36547f" opacity=".32" d="M634 0q20 2 22 14t25 11q13 7 18-4t25-3q9 14 23 3t16-24ZM728 64q15-17 26-10t22-12q16-4 14 14t-18 18q-30 4-33 12t-11-22ZM615 25q8 26 29 38t22-7q5-13-12-10t-39-21Z"/>
+      <g fill="#203c63" stroke="#fff" stroke-width="1.5" opacity=".18">
+        <circle cx="805" cy="64" r="3.5"/>
+        <circle cx="690" cy="97" r="4.3"/>
+        <circle cx="642" cy="30" r="1.2"/>
+        <circle cx="682" cy="17" r="1.1"/>
+        <circle cx="637" cy="34" r="3.1"/>
+        <circle cx="656" cy="56" r="1.1"/>
+        <circle cx="759" cy="85" r="2.5"/>
+        <circle cx="769" cy="107" r="2"/>
+        <circle cx="760" cy="16" r="8.8"/>
+        <circle cx="728" cy="9" r="8.7"/>
+        <circle cx="634" cy="9" r="4.7"/>
+        <circle cx="840" cy="105" r="7.3"/>
+        <circle cx="690" cy="15" r="4.5"/>
+        <circle cx="801" cy="52" r="1.1"/>
+        <circle cx="779" cy="76" r="8"/>
+        <circle cx="859" cy="40" r="1.8"/>
+        <circle cx="757" cy="61" r="1.1"/>
+        <circle cx="801" cy="71" r="6.9"/>
+        <circle cx="639" cy="1" r="8.7"/>
+        <circle cx="740" cy="27" r="7.6"/>
+        <circle cx="792" cy="113" r="3.6"/>
+        <circle cx="775" cy="95" r="2.4"/>
+        <circle cx="636" cy="31" r="5.2"/>
+        <circle cx="701" cy="12" r="6.4"/>
+        <circle cx="628" cy="102" r="8.6"/>
+        <circle cx="678" cy="95" r="2.5"/>
+        <circle cx="712" cy="46" r="2.4"/>
+        <circle cx="857" cy="28" r="1.9"/>
+        <circle cx="758" cy="56" r="2.4"/>
+        <circle cx="818" cy="84" r="3.4"/>
+        <circle cx="805" cy="76" r="7.8"/>
+        <circle cx="772" cy="86" r="9"/>
+        <circle cx="762" cy="12" r="1.9"/>
+        <circle cx="784" cy="108" r="1.1"/>
+        <circle cx="827" cy="73" r="9.3"/>
+        <circle cx="816" cy="21" r="4.7"/>
+        <circle cx="852" cy="111" r="9.4"/>
+        <circle cx="857" cy="103" r="1.3"/>
+        <circle cx="753" cy="51" r="4.5"/>
+      </g>
+      <path fill="#0b1831" opacity=".6" d="M755-80Q859 70 699 115H900V-80Z"/>
+      <circle cx="743" cy="-23" r="137" stroke="#d7ecff" fill="none" stroke-width="3" opacity=".4"/>
+    </g>
+    <g transform="translate(442 63) rotate(-17)">
+      <path d="M-22-5-34-10v20l12-5" fill="#7a99bb"/>
+      <path d="M-22-12h33v24h-33Z" fill="#d4e5f4"/>
+      <path d="M-22 3h33v9h-33Z" fill="#7493b5"/>
+      <path d="M-17-12v24M6-12v24" stroke="#ffc573" stroke-width="5"/>
+      <path d="M13-12 32-3v6l-19 9Z" fill="#e3f4ff"/>
+      <path d="M13 3h19l-19 9Z" fill="#93acc6"/>
+      <path d="M18-3h4v4h-4Z" fill="#274161"/>
+    </g>
+    <g font-family="Segoe UI, Helvetica, Arial, sans-serif" fill="#f0f5ff">
+      <text x="34" y="53" font-size="31" font-weight="700">Spaceflight <tspan fill="#97c8ff" font-weight="400">1969</tspan></text>
+      <path d="M0 319H960" stroke="#526e90"/>
+      <g transform="translate(71 206)" stroke="#71e3d4">
+        <path d="M0 0V113" opacity=".55"/>
+        <circle r="6" fill="#0c1422" stroke-width="2"/>
+        <circle r="2.6" fill="#71e3d4"/>
+        <circle cy="113" r="3" fill="#0c1422"/>
+        <g stroke="none" text-anchor="start" transform="translate(13 5)">
+          <text fill="#71e3d4" font-size="15" font-family="Consolas, monospace">16 Jan</text>
+          <text y="24" font-size="18" font-weight="600">Soyuz 4 and 5 dock</text>
+        </g>
+      </g>
+      <g transform="translate(183 266)" stroke="#85bdff">
+        <path d="M0 0V53" opacity=".55"/>
+        <circle r="6" fill="#0c1422" stroke-width="2"/>
+        <circle r="2.6" fill="#85bdff"/>
+        <circle cy="53" r="3" fill="#0c1422"/>
+        <g stroke="none" text-anchor="start" transform="translate(13 5)">
+          <text fill="#85bdff" font-size="15" font-family="Consolas, monospace">3 Mar</text>
+          <text y="24" font-size="18" font-weight="600">Apollo 9 launches</text>
+        </g>
+      </g>
+      <g transform="translate(364 206)" stroke="#ffac8c">
+        <path d="M0 0V113" opacity=".55"/>
+        <circle r="6" fill="#0c1422" stroke-width="2"/>
+        <circle r="2.6" fill="#ffac8c"/>
+        <circle cy="113" r="3" fill="#0c1422"/>
+        <g stroke="none" text-anchor="start" transform="translate(13 5)">
+          <text fill="#ffac8c" font-size="15" font-family="Consolas, monospace">16 May</text>
+          <text y="24" font-size="18" font-weight="600">Venera 5 probe</text>
+        </g>
+      </g>
+      <g transform="translate(523 142)" stroke="#ffdc8c">
+        <path d="M0 0V177" opacity=".55"/>
+        <circle r="6" fill="#0c1422" stroke-width="2"/>
+        <circle r="2.6" fill="#ffdc8c"/>
+        <circle cy="177" r="3" fill="#0c1422"/>
+        <g stroke="none" text-anchor="start" transform="translate(13 5)">
+          <text fill="#ffdc8c" font-size="15" font-family="Consolas, monospace">20 Jul</text>
+          <text y="24" font-size="18" font-weight="600">Apollo 11 Moon landing</text>
+        </g>
+      </g>
+      <g transform="translate(562 266)" stroke="#ffac8c">
+        <path d="M0 0V53" opacity=".55"/>
+        <circle r="6" fill="#0c1422" stroke-width="2"/>
+        <circle r="2.6" fill="#ffac8c"/>
+        <circle cy="53" r="3" fill="#0c1422"/>
+        <g stroke="none" text-anchor="start" transform="translate(13 5)">
+          <text fill="#ffac8c" font-size="15" font-family="Consolas, monospace">5 Aug</text>
+          <text y="24" font-size="18" font-weight="600">Mariner 7 passes Mars</text>
+        </g>
+      </g>
+      <g transform="translate(821 206)" stroke="#ffdc8c">
+        <path d="M0 0V113" opacity=".55"/>
+        <circle r="6" fill="#0c1422" stroke-width="2"/>
+        <circle r="2.6" fill="#ffdc8c"/>
+        <circle cy="113" r="3" fill="#0c1422"/>
+        <g stroke="none" text-anchor="end" transform="translate(-13 5)">
+          <text fill="#ffdc8c" font-size="15" font-family="Consolas, monospace">19 Nov</text>
+          <text y="24" font-size="18" font-weight="600">Apollo 12 Moon landing</text>
+        </g>
+      </g>
+      <g fill="#a0b3cc" font-size="15">
+        <path d="M34 319v7" stroke="#7891ad"/><text x="34" y="349">Jan</text>
+        <path d="M110 319v7" stroke="#7891ad"/><text x="110" y="349">Feb</text>
+        <path d="M178 319v7" stroke="#7891ad"/><text x="178" y="349">Mar</text>
+        <path d="M254 319v7" stroke="#7891ad"/><text x="254" y="349">Apr</text>
+        <path d="M327 319v7" stroke="#7891ad"/><text x="327" y="349">May</text>
+        <path d="M403 319v7" stroke="#7891ad"/><text x="403" y="349">Jun</text>
+        <path d="M476 319v7" stroke="#7891ad"/><text x="476" y="349">Jul</text>
+        <path d="M552 319v7" stroke="#7891ad"/><text x="552" y="349">Aug</text>
+        <path d="M628 319v7" stroke="#7891ad"/><text x="628" y="349">Sep</text>
+        <path d="M701 319v7" stroke="#7891ad"/><text x="701" y="349">Oct</text>
+        <path d="M777 319v7" stroke="#7891ad"/><text x="777" y="349">Nov</text>
+        <path d="M850 319v7" stroke="#7891ad"/><text x="850" y="349">Dec</text>
+      </g>
+    </g>
+  </g>
+</svg>
