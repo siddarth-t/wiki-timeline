@@ -166,9 +166,7 @@ kbd {
   gap: 10px;
   width: 184px;
   flex: none;
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.6px;
+  font: small-caps 21px Georgia, "Times New Roman", serif;
   text-decoration: none;
 }
 .wordmark:hover {
@@ -1499,7 +1497,7 @@ kbd {
   }
   .wordmark {
     width: 156px;
-    font-size: 16px;
+    font-size: 18px;
   }
   .eras button {
     padding-left: 8px;
@@ -1540,7 +1538,7 @@ kbd {
   }
   .wordmark {
     width: auto;
-    font-size: 17px;
+    font-size: 19px;
   }
   .mobile-browse {
     display: inline-grid;
