@@ -6,7 +6,26 @@ from pathlib import Path
 from unittest.mock import patch
 
 import timeline
-from wikitimeline import cache, database, derive, importer, live, milestones, server, starter, timescale
+from wikitimeline import cache, classify, database, derive, importer, live, milestones, server, starter, timescale
+
+
+class TopicTests(unittest.TestCase):
+    def test_topic_terms_start_at_word_boundaries(self):
+        self.assertEqual(classify.topics_for_texts(["political revolution"]), ["Politics & government"])
+        self.assertIn("Earth & life", classify.topics_for_texts(["evolutionary biology"]))
+
+    def test_incidents_are_not_aircraft_technology(self):
+        self.assertEqual(classify.topics_for_texts(["aircraft hijacking"]), ["War & conflict"])
+        self.assertEqual(classify.topics_for_texts(["helicopter crash"]), ["Disasters & disease"])
+        self.assertIn("Science & technology", classify.topics_for_texts(["aircraft prototype"]))
+
+    def test_contradictory_publication_classes(self):
+        labels = ["business newspaper", "scientific journal"]
+        self.assertNotIn("Science & technology", classify.topics_for_texts(labels))
+        self.assertIn("Science & technology", classify.topics_for_texts(["scientific journal"]))
+
+    def test_space_missions_match_both_topics(self):
+        self.assertEqual(classify.topics_for_texts(["space mission"]), ["Space & astronomy", "Science & technology"])
 
 
 class ContentTests(unittest.TestCase):

@@ -257,13 +257,15 @@ ALIASES = {
 
 def duplicates(connection):
     rows = connection.execute(
-        "SELECT id, title, start_year, end_year, start_month, start_dom, end_month, end_dom FROM events WHERE kind = 'timeline_entry' ORDER BY id"
+        "SELECT id, CASE WHEN title LIKE '%…' THEN COALESCE(description, title) ELSE title END AS title, "
+        "start_year, end_year, start_month, start_dom, end_month, end_dom FROM events WHERE kind = 'timeline_entry' ORDER BY id"
     ).fetchall()
     if not rows:
         return {}
     known = {}
     for row in connection.execute(
-        "SELECT id, title, start_year, end_year, start_month, start_dom, end_month, end_dom FROM events WHERE kind != 'timeline_entry' ORDER BY id"
+        "SELECT id, CASE WHEN title LIKE '%…' THEN COALESCE(description, title) ELSE title END AS title, "
+        "start_year, end_year, start_month, start_dom, end_month, end_dom FROM events WHERE kind != 'timeline_entry' ORDER BY id"
     ):
         known.setdefault((row["title"].casefold(), *row[2:]), row["id"])
     result = {}

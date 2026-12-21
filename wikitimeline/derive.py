@@ -2,9 +2,9 @@ import math
 import re
 from collections import defaultdict, deque
 
-from . import chronologies, classify, database, milestones, timescale
+from . import chronologies, classify, database, milestones, timescale, yearpages
 
-DERIVED_VERSION = 8
+DERIVED_VERSION = 10
 YEAR_ENTRY_PENALTY = 8.0
 UNLINKED_ENTRY_SCORE = 12.0
 MAX_PARENT_DEPTH = 5
@@ -78,6 +78,8 @@ def rebuild_derived(connection, log=print):
     events = [dict(row) for row in connection.execute(
         "SELECT id, source_key, kind, title, description, subject_qid, is_span, start_day, end_day, start_year, start_precision, score_adjustment FROM events"
     )]
+    omitted = [(e["id"],) for e in events if e["kind"] == "year_entry"
+               and yearpages.incomplete(e["description"] or e["title"])]
     people_rows = []
     topic_rows = []
     parent_rows = []
@@ -128,28 +130,22 @@ def rebuild_derived(connection, log=print):
         parents.pop(event["subject_qid"], None)
         for parent, (depth, via) in parents.items():
             parent_rows.append((event["id"], parent, depth, via))
-        primary_qid = None
+        primary_qid = None if is_year_entry else event["subject_qid"]
+        topic_texts = []
         if is_year_entry:
             for qid, role in links:
                 entity = entities.get(qid)
                 if role != "mentioned" or not entity:
                     continue
-                if classify.is_place(class_labels_for(entity, class_labels)):
+                labels = class_labels_for(entity, class_labels)
+                if classify.is_place(labels):
                     continue
-                primary_qid = qid
-                break
-        else:
-            primary_qid = event["subject_qid"]
-        primary_entity = entities.get(primary_qid) if primary_qid else None
-        topic_texts = []
-        if is_year_entry:
-            for qid, role in links:
-                entity = entities.get(qid)
-                if role == "mentioned" and entity and not entity["is_human"]:
-                    labels = class_labels_for(entity, class_labels)
-                    if not classify.is_place(labels):
-                        topic_texts.extend(labels)
-        elif primary_entity:
+                if not primary_qid:
+                    primary_qid = qid
+                if not entity["is_human"]:
+                    topic_texts.extend(labels)
+        primary_entity = entities.get(primary_qid)
+        if not is_year_entry and primary_entity:
             topic_texts.extend(class_labels_for(primary_entity, class_labels))
         milestone = milestones.catalog().get(event["id"])
         topics = [milestone["topic"]] if milestone else []
@@ -221,6 +217,8 @@ def rebuild_derived(connection, log=print):
     topic_rows = [(event, topic, primary) for (event, topic), primary in topics.items()]
     parent_rows = [(event, parent, depth, via) for (event, parent), (depth, via) in parents.items()]
     with connection:
+        connection.execute("DELETE FROM omitted_events")
+        connection.executemany("INSERT INTO omitted_events VALUES (?)", omitted)
         connection.execute("DELETE FROM event_people")
         connection.execute("DELETE FROM event_topics")
         connection.execute("DELETE FROM event_parents")
@@ -262,6 +260,20 @@ def find_duplicates(connection, links_by_event):
                 break
             if row["id"] in duplicates:
                 break
+    # Compare complete text so two entries with the same shortened title stay distinct.
+    seen = {}
+    for row in connection.execute("""
+        SELECT id, start_day, end_day, calendar, start_precision, end_precision, description
+        FROM events WHERE kind='year_entry' AND description IS NOT NULL ORDER BY id
+    """):
+        text = " ".join(row["description"].casefold().split()).rstrip(".")
+        if len(text) < 15 or row["id"] in duplicates:
+            continue
+        key = (*row[1:6], text)
+        if key in seen:
+            duplicates[row["id"]] = seen[key]
+        else:
+            seen[key] = row["id"]
     duplicates.update(chronologies.duplicates(connection))
     for duplicate, canonical in duplicates.items():
         while canonical in duplicates:

@@ -1,4 +1,6 @@
+import difflib
 import json
+import unicodedata
 import re
 import threading
 import time
@@ -6,20 +8,83 @@ import time
 from . import database, derive, importer, wikidata_events, wikimedia
 
 
+def normalize(text):
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join(re.findall(r"[^\W_]+", "".join(c for c in plain if not unicodedata.combining(c))))
+
+
+def vocabulary(connection, topics):
+    names = list(topics)
+    names.extend(row[0] for row in connection.execute("""
+        SELECT title FROM timeline_events WHERE kind IN ('span','point','milestone')
+        AND duplicate_of IS NULL AND length(title) <= 80 ORDER BY base_score DESC LIMIT 1600
+    """))
+    names.extend(row[0] for row in connection.execute("""
+        SELECT label FROM entities WHERE label IS NOT NULL AND length(label) <= 80
+        AND (qid IN (SELECT person_qid FROM event_people UNION SELECT parent_qid FROM event_parents)
+             OR qid IN (SELECT qid FROM event_links GROUP BY qid HAVING COUNT(DISTINCT event_id) > 1))
+        ORDER BY sitelinks DESC LIMIT 2500
+    """))
+
+    return [(name, normalize(name)) for name in dict.fromkeys(names)]
+
+
+def alternatives(query, names):
+    key = normalize(query)
+    words = key.split()
+    if "war" in words:
+        words = [{"1": "i", "2": "ii"}.get(w, w) for w in words]
+    if not 4 <= len(key) <= 64 or not any(c.isalpha() for c in key):
+        return []
+    matches = {}
+    matcher = difflib.SequenceMatcher(b=key, autojunk=False)
+    for name, candidate in names:
+        tokens = candidate.split()
+        if not tokens or candidate in matches:
+            continue
+        if len(words) == len(tokens) and sorted(tokens) == sorted(words):
+            score = 1
+        elif len(words) > 1 and all(any(t.startswith(w) for t in tokens) for w in words):
+            score = 0.95 - 0.01 * len(tokens)
+        else:
+            score = 0
+            for term in ([candidate, *tokens] if len(words) == 1 else [candidate]):
+                if abs(len(term) - len(key)) > 2 or term.isdigit():
+                    continue
+                matcher.set_seq1(term)
+                if matcher.quick_ratio() >= 0.8:
+                    score = max(score, matcher.ratio())
+        if score >= (0.8 if len(words) == 1 else 0.87) and name.casefold() != query.casefold():
+            matches[candidate] = (score, name)
+    return [name for score, name in sorted(matches.values(), key=lambda item: -item[0])[:3]]
+
+
 class Discovery:
     def __init__(self):
         self.client = wikimedia.WikimediaClient(pause_seconds=0.5, max_attempts=1, timeout=12)
         self.lock = threading.Lock()
         self.resume = 0
+        self.suggestions = {}
 
-    def fetch(self, function, *args):
+    def fetch(self, function, *args, suggestion=None):
         if not self.lock.acquire(timeout=2):
             raise wikimedia.TransientFetchError("Wikidata is busy")
         try:
             if time.monotonic() < self.resume:
                 raise wikimedia.TransientFetchError("Wikidata is busy")
             try:
-                return function(*args)
+                if suggestion is None:
+                    return function(*args)
+                key = suggestion.casefold()
+                now = time.monotonic()
+                self.suggestions = {k: v for k, v in self.suggestions.items() if v[0] > now}
+                if key in self.suggestions:
+                    return self.suggestions[key][1]
+                result = function(*args)
+                if len(self.suggestions) >= 64:
+                    del self.suggestions[next(iter(self.suggestions))]
+                self.suggestions[key] = (now + 60, result)
+                return result
             except wikimedia.TransientFetchError as error:
                 self.resume = time.monotonic() + (error.wait_seconds or 5)
                 raise
@@ -32,18 +97,19 @@ class Discovery:
         data = self.fetch(self.client.get_json, wikimedia.WIKIDATA_API, {
             "action": "wbsearchentities", "search": query, "language": "en", "uselang": "en",
             "type": "item", "limit": 8,
-        })
+        }, suggestion=query)
         candidates = []
-        words = re.findall(r"\w+", query.casefold())
+        words = normalize(query).split()
         for item in data.get("search", []):
             label = item.get("label")
             description = item.get("description") or ""
             if not label or not importer.QID_PATTERN.fullmatch(item.get("id", "")):
                 continue
-            if description.startswith(("Wikimedia disambiguation", "Wikimedia category")):
+            if description.casefold().startswith(("wikimedia disambiguation", "wikimedia category", "wikimedia permanent duplicate",
+                                                   "wikimedia list article", "wikimedia template", "wikimedia redirect")):
                 continue
             title = label.casefold()
-            tokens = re.findall(r"\w+", title)
+            tokens = normalize(title).split()
             relevant = all(any(token.startswith(word) for token in tokens) for word in words)
             score = (relevant, title == query.casefold(), title.startswith(query.casefold()), relevant and bool(description))
             candidates.append((score, {"type": "discover", "value": item["id"], "label": label, "detail": description}))

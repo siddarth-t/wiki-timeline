@@ -4,18 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111820">
+<meta name="description" content="Explore history from the Big Bang to a single day on an interactive timeline built from Wikipedia and Wikidata.">
 <title>WikiTimeline</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="masthead">
-  <a class="wordmark" href="#" id="home-link"><img src="icon.svg" alt="" width="28" height="28"><span>WikiTimeline</span></a>
+  <a class="wordmark" href="#" id="home-link" title="Reset to human history"><img src="icon.svg" alt="" width="28" height="28"><span>WikiTimeline</span></a>
   <button type="button" id="explore-toggle" class="icon-button mobile-browse" aria-label="Browse history" aria-controls="explorer" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
   <div class="omnibox">
     <svg class="omnibox-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg>
     <label for="search-input" class="visually-hidden">Search dates, topics, countries, people or events</label>
-    <input id="search-input" type="search" role="combobox" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search dates, topics, countries, people or events" aria-controls="search-results" aria-expanded="false">
+    <input id="search-input" type="search" role="combobox" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search history, people or dates" aria-controls="search-results" aria-expanded="false">
     <kbd class="omnibox-key" aria-hidden="true">/</kbd>
     <div id="search-results" class="search-results" role="listbox" hidden></div>
   </div>
@@ -61,13 +62,15 @@
   <main class="workspace">
     <div class="canvas-column">
       <section class="navigator" aria-label="Period navigation">
-        <div class="organization-controls">
-          <label>Organize by <select id="organize-by"><option value="calendar">Calendar</option><option value="geological">Geological</option><option value="archaeological">Archaeological</option><option value="eras">Historical eras</option><option value="dynasties">Dynasties</option><option value="civilizations">Civilizations & empires</option></select></label>
-          <label hidden>Level <select id="period-level"><option value="auto">Automatic</option><option value="0">Eons</option><option value="1">Eras</option><option value="2">Periods</option><option value="3">Epochs</option></select></label>
-          <details id="period-regions" class="period-regions" hidden><summary>All regions</summary><fieldset id="region-options" aria-label="Regions for period labels"></fieldset></details>
-          <button type="button" id="period-browse" class="tool-button" aria-haspopup="dialog" aria-controls="period-dialog" hidden>Go to a period…</button>
+        <div class="nav-context">
+          <nav id="breadcrumbs" class="breadcrumbs" aria-label="Where you are"></nav>
+          <div class="organization-controls">
+            <label>Organize by <select id="organize-by"><option value="calendar">Calendar</option><option value="geological">Geological</option><option value="archaeological">Archaeological</option><option value="eras">Historical eras</option><option value="dynasties">Dynasties</option><option value="civilizations">Civilizations & empires</option></select></label>
+            <label hidden>Level <select id="period-level"><option value="auto">Automatic</option><option value="0">Eons</option><option value="1">Eras</option><option value="2">Periods</option><option value="3">Epochs</option></select></label>
+            <details id="period-regions" class="period-regions" hidden><summary>All regions</summary><fieldset id="region-options" aria-label="Regions for period labels"></fieldset></details>
+            <button type="button" id="period-browse" class="tool-button" aria-haspopup="dialog" aria-controls="period-dialog" hidden>Go to a period…</button>
+          </div>
         </div>
-        <nav id="breadcrumbs" class="breadcrumbs" aria-label="Where you are"></nav>
         <div class="nav-row">
           <div class="period-heading"><h1 id="view-range" class="view-range"></h1><p id="view-caption" class="view-caption"></p></div>
           <div class="period-steps" aria-label="Change period">
@@ -75,8 +78,8 @@
             <button type="button" id="nav-next" class="icon-button" aria-label="Next period"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
           </div>
           <div class="zoom-controls">
-            <button type="button" id="zoom-out" class="tool-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg><span id="zoom-out-label">Zoom out</span></button>
-            <button type="button" id="zoom-in" class="tool-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg><span id="zoom-in-label">Zoom in</span></button>
+            <button type="button" id="zoom-out" aria-label="Zoom out" class="tool-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg><span id="zoom-out-label">Zoom out</span></button>
+            <button type="button" id="zoom-in" aria-label="Zoom in" class="tool-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg><span id="zoom-in-label">Zoom in</span></button>
           </div>
         </div>
         <div id="children" class="children" aria-label="Go into a smaller period"></div>
@@ -89,8 +92,8 @@
         <div class="chart-toolbar"><div><span class="chart-label">Timeline</span><span id="in-view-count" class="view-meta" role="status">Loading events…</span></div>
           <label class="detail-control">Detail<input id="detail-level" type="range" min="0" max="4" value="2" aria-label="Timeline detail"><span id="detail-label">Balanced</span></label>
           <button type="button" id="list-toggle" class="tool-button" aria-pressed="true" aria-controls="event-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12"/></svg><span>Events</span></button></div>
-        <div id="progress" class="progress" hidden></div>
         <div id="stage" class="stage" tabindex="0" aria-label="Timeline. Drag to pan, scroll or pinch to zoom.">
+          <div id="progress" class="progress" hidden></div>
           <div id="span-layer" class="span-layer"></div>
           <div id="point-layer" class="point-layer"></div>
           <div id="axis" class="axis"></div>
@@ -143,14 +146,15 @@
   <p>Choose Load dates in search to build a timeline from Wikidata. This opens the subject on its own and clears earlier filters.</p>
   <p>Move Detail to the right for more specific events, or left for major highlights. Drag either edge of the overview to resize the visible period.</p>
   <dl class="shortcut-list"><div><dt>Search dates, people and events</dt><dd><kbd>/</kbd></dd></div><div><dt>Previous / next period</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div><div><dt>Zoom out / in</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div><div><dt>Pan a little</dt><dd><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dd></div><div><dt>Close event details</dt><dd><kbd>Esc</kbd></dd></div></dl>
-  <p class="dialog-note">On the timeline, scroll or pinch to zoom and drag to pan. Double-click to zoom in; hold Shift to zoom out.</p>
+  <p class="dialog-note">Scroll or pinch to zoom and drag to pan. A + count beside a date marks nearby events. Select the label to zoom in. Double-click to zoom in or hold Shift to zoom out.</p>
 </dialog>
 <dialog id="sources-dialog" class="app-dialog" aria-labelledby="sources-title">
   <div class="dialog-heading"><h2 id="sources-title">Sources & data</h2><button type="button" class="icon-button" data-close-dialog aria-label="Close sources"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
   <p>Structured item data comes from <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a> (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>). Titles and descriptions adapted from English <a href="https://en.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a> year pages and timelines are licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.</p>
   <p>A small milestone catalog adds original summaries of museum, university and scientific reference material. Each milestone links to its source; approximate dates are labeled.</p>
-  <p>Each event links to its sources. Wikipedia entries include their source revision, authors, and license. Coverage varies by period, and relationships are derived by rules.</p>
-  <p>Period navigation uses a selected catalog of regional chronologies. Dates and coverage vary by source. Geological boundaries are adapted from the <a href="https://stratigraphy.org/chart/" target="_blank" rel="noopener">ICS 2026/06 chart</a>, © International Commission on Stratigraphy, 2026, under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> with numeric uncertainties omitted. Other period sources are linked in navigation and documented in the README.</p>
+  <p>Open a label to see the full entry and its sources. Wikipedia entries include their revision, authors, and license. Labels and relationships are generated automatically and can be inaccurate.</p>
+  <p>Search text goes to this server. With live suggestions enabled, queries of three or more characters may also go to Wikidata. Loaded articles and events are shared across visitors.</p>
+  <p>Period navigation uses a selected catalog of regional chronologies. Dates and coverage vary by source. Geological boundaries are adapted from the <a href="https://stratigraphy.org/chart/" target="_blank" rel="noopener">ICS 2026/06 chart</a>, © International Commission on Stratigraphy, 2026, under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> with numeric uncertainties omitted. Other period sources are linked in navigation and documented in the exploration guide.</p>
   <p id="sync-status" class="dialog-note"></p>
   <label hidden><input id="load-nearby" type="checkbox" checked> Load nearby periods while this tab is visible</label>
   <label hidden><input id="live-search" type="checkbox" checked> Send searches to Wikidata for suggestions after I pause typing</label>

@@ -65,6 +65,24 @@ class RankingTests(unittest.TestCase):
         padded = self.view(1700, 2200, count_start=timescale.days_from_gregorian(1900, 1, 1), count_end=timescale.days_from_gregorian(2000, 1, 1))
         self.assertEqual(tight, padded)
 
+    def test_padded_results_prioritize_visible_points_and_overlapping_spans(self):
+        self.add("Inside", 2001, 45)
+        self.add("Outside", 2002, 100)
+        self.add("In progress", 1998, 45, kind="span", end=2001)
+        for i in range(server.MAX_SPANS):
+            self.add(f"Later {i}", 2002, 90, kind="span", end=2003)
+        result = self.view(1998, 2004, per=1, count_start=timescale.days_from_gregorian(2001, 1, 1),
+                           count_end=timescale.days_from_gregorian(2002, 1, 1))
+        self.assertEqual(result["inView"], 2)
+        self.assertIn("Inside", {event["title"] for event in result["points"]})
+        self.assertEqual(result["spans"][0]["title"], "In progress")
+
+    def test_end_of_requested_range_is_exclusive(self):
+        self.add("Tomorrow", 2001)
+        self.add("Next period", 2001, kind="span", end=2003)
+        result = self.view(2000, 2001)
+        self.assertEqual(result, {"points": [], "spans": [], "inView": 0})
+
     def test_temporal_spread_prevents_one_dense_patch_taking_every_slot(self):
         for i in range(10):
             self.add(f"Popular {i}", 1900+i, 90)

@@ -1,7 +1,7 @@
 (() => {
   const DAYS_PER_YEAR = Calendar.DAYS_PER_YEAR;
   const MIN_VIEW_DAYS = 1;
-  const AXIS_HEIGHT = 58;
+  const axisHeight = () => state.height < 360 || state.width < 560 ? 38 : 58;
   const SPAN_LANE_HEIGHT = 30;
   const SPAN_LAYER_TOP = 8;
   const CARD_HEIGHT = 64;
@@ -14,7 +14,6 @@
   const LIVE_REFRESH_MS = 3000;
   const NEARBY_REFRESH_MS = 12000;
   const TICK_SPACING = 110;
-  const AXIS_LABEL_MARGIN = 26;
   const OVERVIEW_BINS = 160;
   const OVERVIEW_CONTEXT = 8;
   const TEXT_FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
@@ -137,7 +136,11 @@
     requestSerial: 0,
     inFlight: null,
     loadError: null,
+    viewer: Math.random().toString(36).slice(2),
+    failures: 0,
+    retryAfter: 0,
     fetching: 0,
+    linking: false,
     nearby: false,
     prefetchCount: 0,
     detail: 2,
@@ -151,7 +154,6 @@
     listEnd: 0,
     listScope: null,
     overview: null,
-    overviewSerial: 0,
     overviewTimer: null,
     overviewDragging: false,
     fetchTimer: null,
@@ -163,6 +165,8 @@
     animation: null,
     facetSerial: 0,
     online: false,
+    hasMeta: false,
+    metaTimer: null,
     histories: [],
     facetTimer: null,
     activeOption: -1,
@@ -183,20 +187,32 @@
   function textWidth(text, font) {
     const key = `${font}|${text}`;
     if (!widthCache.has(key)) {
+      if (widthCache.size >= 4096) widthCache.clear();
       measureContext.font = font;
       widthCache.set(key, measureContext.measureText(text).width);
     }
     return widthCache.get(key);
   }
 
+  function markerDate(event) {
+    const date = event.date;
+    if (state.viewSpan < 100 * DAYS_PER_YEAR) return date;
+    const short = date.replace(/\b(?:\d{1,2} )?(?:January|February|March|April|May|June|July|August|September|October|November|December) (?=\d)/g, "");
+    const [start, end] = short.split(" – ");
+    return start === end ? start : short;
+  }
+
   function cardWidth(event, major) {
-    const titleWidth = textWidth(event.title, `${major ? 600 : 500} 13px ${TEXT_FONT}`);
-    const dateWidth = textWidth(event.date, `10px ${MONO_FONT}`);
-    return Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, Math.ceil(Math.max(titleWidth, dateWidth)) + 24));
+    const titleWidth = textWidth(event.label || event.title, `${major ? 600 : 500} 13px ${TEXT_FONT}`);
+    const badgeWidth = event.groupCount ? 24 + String(event.groupCount - 1).length * 7 : 0;
+    const dateWidth = textWidth(markerDate(event), `11px ${MONO_FONT}`) + badgeWidth;
+    if (state.width >= 260 && state.width < 480) return Math.min(184, Math.floor(state.width / 2) - 10);
+    const natural = Math.ceil(Math.max(titleWidth, dateWidth)) + 24;
+    return Math.min(MAX_CARD_WIDTH, Math.max(MIN_CARD_WIDTH, natural));
   }
 
   function spanLabelWidth(span) {
-    return textWidth(span.title, `550 11px ${TEXT_FONT}`) + textWidth(span.date, `10px ${MONO_FONT}`) + 26;
+    return textWidth(span.label || span.title, `550 12px ${TEXT_FONT}`) + textWidth(markerDate(span), `10px ${MONO_FONT}`) + 26;
   }
 
   function headingForView() {
@@ -363,14 +379,18 @@
   }
 
   function renderAxis() {
-    const { ticks } = Calendar.ticks(state.viewStart, state.viewStart + state.viewSpan, state.viewSpan / state.width, TICK_SPACING);
+    const spacing = state.width < 480 && state.viewSpan < 10000 * DAYS_PER_YEAR ? 78 : TICK_SPACING;
+    const { ticks } = Calendar.ticks(state.viewStart, state.viewStart + state.viewSpan, state.viewSpan / state.width, spacing);
     const parts = [];
+    let labelEnd = -Infinity;
     for (const tick of ticks) {
       const x = dayToX(tick.day);
       if (x < -60 || x > state.width + 60) continue;
       const majorClass = tick.major ? " major" : "";
       parts.push(`<div class="tick${majorClass}" style="left:${x.toFixed(1)}px"></div>`);
-      if (x > AXIS_LABEL_MARGIN && x < state.width - AXIS_LABEL_MARGIN) {
+      const halfWidth = textWidth(tick.label, tick.major ? `550 12px ${TEXT_FONT}` : `11px ${TEXT_FONT}`) / 2;
+      if (x >= halfWidth && x + halfWidth <= state.width && x - halfWidth > labelEnd + 8) {
+        labelEnd = x + halfWidth;
         parts.push(`<div class="tick-label${majorClass}" style="left:${x.toFixed(1)}px">${escapeHtml(tick.label)}</div>`);
       }
     }
@@ -378,8 +398,8 @@
   }
 
   function layoutSpans() {
-    const room = state.height - AXIS_HEIGHT - CARD_HEIGHT - 32;
-    const reserve = room >= CARD_LANE_HEIGHT + SPAN_LANE_HEIGHT ? CARD_LANE_HEIGHT : 0;
+    const room = state.height - axisHeight() - CARD_HEIGHT - 32;
+    const reserve = Math.min(state.width < 500 ? 2 : 1, Math.max(0, Math.floor(room / CARD_LANE_HEIGHT))) * CARD_LANE_HEIGHT;
     const availableLanes = Math.max(0, Math.floor((room - reserve) / SPAN_LANE_HEIGHT));
     const laneLimit = Math.min(availableLanes, state.height > 560 ? 5 : state.height > 420 ? 4 : 3);
     const lanes = Array.from({ length: laneLimit }, () => []);
@@ -389,7 +409,9 @@
     for (const span of ordered) {
       const left = Math.max(0, dayToX(span.start));
       const right = Math.min(state.width + 4, dayToX(span.end + 1));
-      if (right - left < SPAN_LABEL_MIN_WIDTH && span.start >= state.viewStart) {
+      const width = right - left;
+      const tooShort = width < SPAN_LABEL_MIN_WIDTH || (width < 92 && textWidth(span.label || span.title, `550 12px ${TEXT_FONT}`) + 16 > width);
+      if ((!laneLimit || tooShort) && span.start >= state.viewStart) {
         compact.push(span);
         continue;
       }
@@ -422,13 +444,12 @@
     }
     return groups.map((group) => {
       if (group.length === 1) return group[0];
-      const leader = [...group].sort((a, b) => b.event.score - a.event.score || a.event.id.localeCompare(b.event.id))[0];
+      const leader = group.reduce((best, item) => priority(item.event, best.event) < 0 ? item : best);
       const event = {
         ...leader.event, id: `cluster:${leader.event.id}`, kind: "cluster",
-        title: `${leader.event.title} · +${group.length - 1}`,
-        date: `${group.length} highlights · zoom in`,
+        groupCount: group.length,
         zoomStart: Math.min(...group.map((item) => item.event.start)),
-        zoomEnd: Math.max(...group.map((item) => item.event.end + 1)),
+        zoomEnd: Math.max(...group.map((item) => item.event.start + 1)),
       };
       state.clusters.set(event.id, event);
       return { event, x: leader.x };
@@ -436,7 +457,7 @@
   }
 
   function layoutPoints(topLimit, compact = []) {
-    const axisTop = state.height - AXIS_HEIGHT;
+    const axisTop = state.height - axisHeight();
     const laneCount = Math.max(0, Math.floor((axisTop - topLimit - 12 - CARD_HEIGHT) / CARD_LANE_HEIGHT) + 1);
     const lanes = Array.from({ length: laneCount }, () => []);
     const visible = groupPoints(state.points.filter(showTimelineEvent).concat(compact)
@@ -451,34 +472,45 @@
     }
     const leaderSet = new Set(leaders.values());
     const ordered = [...leaderSet, ...visible.filter((item) => !leaderSet.has(item))];
-    const fits = (lane, left, width) => lanes[lane].every(([a, b]) => left + width + CARD_GAP < a || left - CARD_GAP > b);
+    const gap = state.width < 480 ? 8 : CARD_GAP;
+    const fits = (lane, left, width) => lanes[lane].every(([a, b]) => left + width + gap <= a || left - gap >= b);
     const candidates = ordered.map((item) => {
       const major = leaderSet.has(item);
-      const width = cardWidth(item.event, major);
-      let left = item.x - 1;
+      const width = Math.min(cardWidth(item.event, major), Math.max(1, state.width - 8));
+      const x = Math.max(7, Math.min(state.width - 7, item.x));
+      let left = x - 1;
       let alignRight = false;
       if (left + width > state.width - 4) {
-        left = item.x - width + 1;
+        left = x - width + 1;
         alignRight = true;
       }
       left = Math.min(Math.max(left, 4), Math.max(4, state.width - width - 4));
-      return { ...item, left, width, alignRight, major };
+      return { ...item, x, left, width, alignRight, major };
     });
     const placed = [];
     const unplaced = [];
+    const nextLanes = new Map();
     for (const item of candidates) {
       const previous = state.cardLanes.get(item.event.id);
-      const lane = previous !== undefined && previous < laneCount && fits(previous, item.left, item.width)
-        ? previous : Array.from({ length: laneCount }, (_, index) => index).find((index) => fits(index, item.left, item.width));
-      if (lane === undefined) {
-        state.cardLanes.delete(item.event.id);
+      let lane = previous !== undefined && previous < laneCount && fits(previous, item.left, item.width)
+        ? previous : lanes.findIndex((_, index) => fits(index, item.left, item.width));
+      if (lane < 0) {
+        const opposite = item.alignRight ? item.x - 1 : item.x - item.width + 1;
+        if (opposite >= 4 && opposite + item.width <= state.width - 4) {
+          lane = lanes.findIndex((_, index) => fits(index, opposite, item.width));
+          item.left = opposite;
+          item.alignRight = !item.alignRight;
+        }
+      }
+      if (lane < 0) {
         unplaced.push(item);
       } else {
         lanes[lane].push([item.left, item.left + item.width]);
         placed.push({ ...item, top: axisTop - 12 - CARD_HEIGHT - lane * CARD_LANE_HEIGHT });
-        state.cardLanes.set(item.event.id, lane);
+        nextLanes.set(item.event.id, lane);
       }
     }
+    state.cardLanes = nextLanes;
     return { placed, unplaced, axisTop };
   }
 
@@ -630,14 +662,20 @@
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
+  function renderBreadcrumbs(crumbs) {
+    const html = crumbs.join('<span class="crumb-separator" aria-hidden="true">›</span>');
+    if (elements.breadcrumbs.dataset.html === html) return;
+    elements.breadcrumbs.innerHTML = html;
+    elements.breadcrumbs.dataset.html = html;
+    elements.breadcrumbs.scrollLeft = elements.breadcrumbs.scrollWidth;
+  }
+
   function renderNavigator() {
     const unit = currentUnit();
     const ancestors = ancestorsOf(unit);
-    const crumbs = ancestors.map((ancestor) => `<button type="button" class="crumb" data-start="${ancestor.start}" data-end="${ancestor.end}">${escapeHtml(unitLabel(ancestor))}</button>`);
-    const crumbsHtml = crumbs.join(`<span class="crumb-separator" aria-hidden="true">›</span>`);
-    if (state.organization === "calendar" && elements.breadcrumbs.dataset.html !== crumbsHtml) {
-      elements.breadcrumbs.innerHTML = crumbsHtml;
-      elements.breadcrumbs.dataset.html = crumbsHtml;
+    if (state.organization === "calendar") {
+      renderBreadcrumbs(ancestors.map((ancestor) =>
+        `<button type="button" class="crumb" data-start="${ancestor.start}" data-end="${ancestor.end}">${escapeHtml(unitLabel(ancestor))}</button>`));
     }
     elements.viewRange.textContent = unitLabel(unit);
     elements.viewCaption.textContent = headingForView();
@@ -675,12 +713,19 @@
     goToUnit(period);
   }
 
+  function periodNeighbors({ pool, focus }) {
+    const siblings = pool.filter((item) => item.rank === focus.rank && item.region === focus.region)
+      .sort((a, b) => a.start - b.start);
+    const index = siblings.findIndex((item) => item.id === focus.id);
+    return { previous: siblings[index - 1], next: siblings[index + 1] };
+  }
+
   function stepNamedPeriod(direction) {
     const context = periodContext();
     if (!context?.focus) return false;
-    const siblings = context.pool.filter((item) => item.rank === context.focus.rank && item.region === context.focus.region).sort((a,b) => a.start-b.start);
-    const index = siblings.findIndex((item) => item.id === context.focus.id);
-    if (siblings[index + direction]) goToPeriod(siblings[index + direction]);
+    const { previous, next } = periodNeighbors(context);
+    const neighbor = direction < 0 ? previous : next;
+    if (neighbor) goToPeriod(neighbor);
     return true;
   }
 
@@ -735,11 +780,7 @@
     if (rows.length) elements.children.hidden = true;
     else renderChildren(currentUnit());
     const crumbs = [`<button type="button" class="crumb" data-period-home>${escapeHtml(Periods.modes[state.organization])}</button>`, ...parents.map((item) => `<button type="button" class="crumb" data-period="${item.id}">${escapeHtml(item.label)}</button>`)];
-    const crumbsHtml = crumbs.join(`<span class="crumb-separator" aria-hidden="true">›</span>`);
-    if (elements.breadcrumbs.dataset.html !== crumbsHtml) {
-      elements.breadcrumbs.innerHTML = crumbsHtml;
-      elements.breadcrumbs.dataset.html = crumbsHtml;
-    }
+    renderBreadcrumbs(crumbs);
     elements.viewRange.textContent = focus ? focus.label : Periods.modes[state.organization];
     if (state.viewSpan > 1e5 * DAYS_PER_YEAR) {
       const age = (day) => {
@@ -749,10 +790,9 @@
       elements.viewCaption.textContent = `Approx. ${age(state.viewStart)} – ${age(state.viewStart + state.viewSpan)}`;
     }
     if (focus) {
-      const siblings = pool.filter((item) => item.rank === focus.rank && item.region === focus.region).sort((a,b) => a.start-b.start);
-      const index = siblings.findIndex((item) => item.id === focus.id);
-      elements.navPrev.disabled = index === 0;
-      elements.navNext.disabled = index === siblings.length - 1;
+      const { previous, next } = periodNeighbors(context);
+      elements.navPrev.disabled = !previous;
+      elements.navNext.disabled = !next;
       elements.navPrev.setAttribute("aria-label", "Previous named period");
       elements.navNext.setAttribute("aria-label", "Next named period");
     }
@@ -843,7 +883,7 @@
   function renderChildren(unit) {
     const children = childrenOf(unit);
     const filterKey = filterQuery().toString();
-    const key = `${unit.level}:${unit.start}:${filterKey}`;
+    const key = `${unit.level}:${unit.start}:${unit.end}:${filterKey}`;
     if (state.childCounts.key !== key) {
       state.childCounts = { key, counts: null };
       clearTimeout(state.childTimer);
@@ -857,20 +897,25 @@
     const html = children
       .map((child, index) => {
         const count = counts ? counts[index] : null;
-        const current = center >= child.start && center < child.end;
+        const current = state.viewSpan < unit.end - unit.start - 1 && center >= child.start && center < child.end;
         const classes = `child${current ? " is-current" : ""}${count === 0 ? " is-empty" : ""}`;
         const share = count ? `${Math.max(4, (count / highest) * 100).toFixed(0)}%` : "0%";
         const countText = count === null ? "…" : `${count.toLocaleString("en-US")} event${count === 1 ? "" : "s"}`;
         return `<button type="button" class="${classes}" style="--share:${share}" data-start="${child.start}" data-end="${child.end}" title="${escapeHtml(unitLabel(child))}"><span class="child-label">${escapeHtml(unitLabel(child, true))}</span><span class="child-count">${countText}</span></button>`;
       })
       .join("");
+    elements.children.hidden = children.length === 0;
     if (elements.children.dataset.html !== html) {
       elements.children.innerHTML = html;
       elements.children.dataset.html = html;
-      const current = elements.children.querySelector(".is-current");
-      if (current) current.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (elements.children.dataset.start !== String(unit.start)) elements.children.scrollLeft = 0;
+      revealCurrentChild();
+      elements.children.dataset.start = unit.start;
     }
-    elements.children.hidden = children.length === 0;
+  }
+
+  function revealCurrentChild() {
+    elements.children.querySelector(".is-current")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   async function loadChildCounts(key, children) {
@@ -958,7 +1003,7 @@
     const points = state.points.filter(showTimelineEvent).filter((point) => point.start >= state.viewStart && point.start < viewEnd);
     const ongoing = spans.filter((span) => span.start < state.viewStart).sort((a, b) => b.score - a.score);
     const items = [...spans.filter((span) => span.start >= state.viewStart), ...points].sort((a, b) => a.start - b.start || b.score - a.score);
-    const key = `${currentLevelIndex()}#${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}#${state.fetching}`;
+    const key = `${currentLevelIndex()}#${[...items, ...ongoing].map((item) => item.id).join("|")}#${state.selectedId}#${state.inView}#${state.fetching}#${state.linking}`;
     if (key === state.listKey) return;
     state.listKey = key;
     const groupLevel = Math.min(LEVELS.length - 1, currentLevelIndex() + 1);
@@ -973,7 +1018,7 @@
       html.push(listItem(item));
     }
     if (!items.length && !ongoing.length) {
-      html.push(`<p class="list-more">${state.fetching ? "Fetching this period from Wikipedia…" : state.inView ? "Zoom in or increase detail to see more." : "Nothing recorded here yet."}</p>`);
+      html.push(`<p class="list-more">${state.linking ? "Linking events to Wikidata…" : state.fetching ? "Fetching this period from Wikipedia…" : state.inView ? "Zoom in or increase detail to see more." : "Nothing recorded here yet."}</p>`);
     } else if (state.inView > points.length + spans.length) {
       const hidden = (state.inView - points.length - spans.length).toLocaleString("en-US");
       html.push(`<button type="button" class="text-button list-more" data-show-all>${hidden} more in this period · View all</button>`);
@@ -1070,9 +1115,10 @@
     state.renderedView = { start: state.viewStart, span: state.viewSpan };
     for (const element of elementCache.values()) if (element.dataset.frame !== "leaving") element.dataset.frame = "stale";
 
+    elements.stage.style.setProperty("--axis-height", `${axisHeight()}px`);
     const spanLayout = layoutSpans();
     for (const item of spanLayout.placed) {
-      const element = reuseElement(`span:${item.span.id}`, () => createSpanElement(item.span));
+      const element = renderMarker(item.span, true);
       element.style.left = `${item.left.toFixed(1)}px`;
       element.style.top = `${item.lane * SPAN_LANE_HEIGHT}px`;
       const width = Math.max(8, item.right - item.left);
@@ -1085,12 +1131,7 @@
 
     const pointLayout = layoutPoints(spanLayout.height + 4, spanLayout.compact);
     for (const item of pointLayout.placed) {
-      const card = reuseElement(`card:${item.event.id}`, () => createCardElement(item.event));
-      if (item.event.kind === "cluster") {
-        card.querySelector(".flag-date").textContent = item.event.date;
-        card.querySelector(".flag-title").textContent = item.event.title;
-        card.title = `${item.event.title} (${item.event.date})`;
-      }
+      const card = renderMarker(item.event, false);
       card.style.left = `${item.x.toFixed(1)}px`;
       card.style.top = `${item.top.toFixed(0)}px`;
       card.style.transform = `translateX(${(item.left - item.x).toFixed(1)}px)`;
@@ -1127,51 +1168,60 @@
 
     const visibleCount = spanLayout.placed.length + pointLayout.placed.length;
     if (state.loadError) {
-      elements.inViewCount.textContent = `Could not load events (${state.loadError}); retrying…`;
+      elements.inViewCount.textContent = `Could not load events (${state.loadError}). Retrying…`;
     } else if (state.inView !== null) {
       const total = state.inView.toLocaleString("en-US");
-      const fetching = state.fetching
+      const fetching = state.linking ? " · linking to Wikidata…" : state.fetching
         ? " · fetching from Wikipedia…"
-        : state.nearby ? " · loading nearby periods…" : "";
-      elements.inViewCount.textContent = `${visibleCount} highlighted · ${total} in this period${fetching}`;
+        : state.retryAfter ? " · Wikipedia unavailable, retrying later" : state.nearby ? " · loading nearby periods…" : "";
+      const marks = `${visibleCount} marker${visibleCount === 1 ? "" : "s"}`;
+      const events = `${total} event${state.inView === 1 ? "" : "s"}`;
+      elements.inViewCount.textContent = (state.width < 480 ? events : `${marks} · ${events}`) + fetching;
     }
     renderNavigator();
     renderList();
     renderOverview();
-    const nothingVisible = state.inView !== null && visibleCount === 0 && pointLayout.unplaced.length === 0;
+    const nothingVisible = state.inView !== null && visibleCount === 0;
     elements.emptyMessage.hidden = !nothingVisible;
     if (nothingVisible) {
-      elements.emptyMessage.textContent = state.fetching
-        ? "Fetching this period from Wikipedia…"
+      elements.emptyMessage.textContent = state.loadError ? "Reconnecting to the timeline…"
+        : state.retryAfter && !state.inView ? "No saved events here. Wikipedia is unavailable. Retrying automatically."
+        : state.linking ? "Linking events to Wikidata…"
+        : state.fetching ? "Fetching this period from Wikipedia…"
         : state.inView > 0
-        ? "No highlights at this scale. Zoom in or increase detail."
+        ? "No highlights at this scale. Try more detail or open Events → All events."
         : Object.keys(state.filters).length
         ? "No events match these filters in this period. Zoom out, pan, or remove a filter."
         : "No events in this period yet. Zoom out or pan to explore.";
     }
   }
 
-  function createSpanElement(span) {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.className = "stratum";
-    element.dataset.eventId = span.id;
-    element.style.setProperty("--topic-color", topicColor(span.topic));
-    element.innerHTML = `<span class="stratum-label">${escapeHtml(span.title)}<span class="stratum-date">${escapeHtml(span.date)}</span></span>`;
-    element.title = `${span.title} (${span.date})`;
-    elements.spanLayer.appendChild(element);
-    return element;
-  }
-
-  function createCardElement(event) {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.className = "event-flag";
-    element.dataset.eventId = event.id;
+  function renderMarker(event, span) {
+    const key = `${span ? "span" : "card"}:${event.id}`;
+    const element = reuseElement(key, () => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = span ? "stratum" : "event-flag";
+      button.dataset.eventId = event.id;
+      (span ? elements.spanLayer : elements.pointLayer).appendChild(button);
+      return button;
+    });
+    const label = event.label || event.title;
+    const preview = event.preview || event.title;
+    const date = markerDate(event);
+    const count = event.groupCount || 0;
+    if (element.markerLabel !== label || element.markerDate !== date || element.markerCount !== count) {
+      element.markerLabel = label;
+      element.markerDate = date;
+      element.markerCount = count;
+      const badge = count ? `<span class="flag-count">+${count - 1}</span>` : "";
+      element.innerHTML = span
+        ? `<span class="stratum-label">${escapeHtml(label)} <span class="stratum-date">${escapeHtml(date)}</span></span>`
+        : `<span class="flag-meta"><span class="flag-date">${escapeHtml(date)}</span>${badge}</span><span class="flag-title">${escapeHtml(label)}</span>`;
+    }
     element.style.setProperty("--topic-color", topicColor(event.topic));
-    element.innerHTML = `<span class="flag-date">${escapeHtml(event.date)}</span><span class="flag-title">${escapeHtml(event.title)}</span>`;
-    element.title = `${event.title} (${event.date})`;
-    elements.pointLayer.appendChild(element);
+    element.title = event.groupCount ? `${event.groupCount} highlights · Zoom in to explore\n${preview}` : `${preview} (${event.date})`;
+    if (count) element.setAttribute("aria-label", `${label}, ${event.date}. ${count} highlights. Zoom in to explore`);
     return element;
   }
 
@@ -1199,44 +1249,46 @@
   async function fetchEvents() {
     state.fetchTimer = null;
     const viewEnd = state.viewStart + state.viewSpan;
-    const filterKey = filterQuery().toString();
+    const params = filterQuery();
+    const view = {
+      start: Math.floor(state.viewStart), end: Math.ceil(viewEnd),
+      width: state.width, detail: state.detail, filterKey: params.toString(),
+    };
     const loaded = state.loaded;
-    if (
-      !state.inFlight &&
-      loaded &&
-      loaded.filterKey === filterKey &&
-      loaded.start === Math.floor(state.viewStart) &&
-      loaded.end === Math.ceil(viewEnd) &&
-      loaded.detail === state.detail &&
-      loaded.width === state.width
-    ) {
-      return;
-    }
+    if (!state.inFlight && loaded && loaded.start === view.start && loaded.end === view.end
+        && loaded.detail === view.detail && loaded.width === view.width && loaded.filterKey === view.filterKey) return;
     const fetchStart = Math.floor(state.viewStart - state.viewSpan * 0.5);
     const fetchEnd = Math.ceil(viewEnd + state.viewSpan * 0.5);
     const buckets = Math.max(8, Math.min(80, Math.round((state.width * 2) / BUCKET_PIXELS)));
-    const params = filterQuery();
     params.set("start", fetchStart);
     params.set("end", fetchEnd);
-    params.set("count_start", Math.floor(state.viewStart));
-    params.set("count_end", Math.ceil(viewEnd));
+    params.set("count_start", view.start);
+    params.set("count_end", view.end);
     if (elements.loadNearby.checked && !document.hidden) params.set("nearby", "1");
     params.set("buckets", buckets);
     params.set("per", [2, 3, 5, 7, 10][state.detail]);
     params.set("detail", state.detail);
     if (state.inFlight) state.inFlight.abort();
     const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     state.inFlight = controller;
     const serial = ++state.requestSerial;
+    const current = () => serial === state.requestSerial && view.filterKey === filterQuery().toString()
+      && view.width === state.width && view.detail === state.detail
+      && view.start === Math.floor(state.viewStart) && view.end === Math.ceil(state.viewStart + state.viewSpan);
     elements.progress.hidden = false;
     try {
-      const response = await fetch(`api/events?${params}`, { signal: controller.signal });
+      const response = await fetch(`api/events?${params}`, {
+        signal: controller.signal, headers: { "X-Timeline-View": state.viewer },
+      });
       const data = await response.json();
-      if (serial !== state.requestSerial) return;
+      if (!current()) return;
       if (!response.ok) throw new Error(data.error || response.statusText);
       state.points = data.points;
       state.spans = data.spans;
       state.loadError = null;
+      state.failures = 0;
+      state.retryAfter = data.retryAfter || 0;
       const finishedFetching = state.fetching > 0 && !data.fetching;
       const addedNearby = data.prefetchCount !== undefined && data.prefetchCount !== state.prefetchCount;
       state.prefetchCount = data.prefetchCount || 0;
@@ -1246,8 +1298,8 @@
       if (viewChanged) state.listKey = null;
       state.inView = data.inView;
       state.fetching = data.fetching;
-      state.loaded = data.fetching || state.nearby ? null : { start: Number(params.get("count_start")), end: Number(params.get("count_end")),
-        detail: Number(params.get("detail")), width: state.width, filterKey };
+      state.linking = !!data.linking;
+      state.loaded = data.fetching || state.nearby || state.retryAfter ? null : view;
       if (finishedFetching || addedNearby) {
         if (!state.overviewDragging) refreshOverview();
         loadMeta();
@@ -1255,15 +1307,20 @@
       if (!state.fetchTimer && (data.fetching || state.nearby) && !document.hidden) {
         state.fetchTimer = setTimeout(fetchEvents, data.fetching ? LIVE_REFRESH_MS : NEARBY_REFRESH_MS);
       }
+      if (!state.fetchTimer && state.retryAfter && !document.hidden) {
+        state.fetchTimer = setTimeout(fetchEvents, state.retryAfter * 1000);
+      }
       scheduleRender();
     } catch (error) {
-      if (serial === state.requestSerial && error.name !== "AbortError") {
-        state.loadError = error.message;
+      if (current()) {
+        state.loadError = error.name === "AbortError" ? "timeout" : error.message;
         state.loaded = null;
         scheduleRender();
-        if (!state.fetchTimer) state.fetchTimer = setTimeout(fetchEvents, LIVE_REFRESH_MS);
+        const delay = Math.min(30000, LIVE_REFRESH_MS * 2 ** state.failures++);
+        if (!state.fetchTimer && !document.hidden) state.fetchTimer = setTimeout(fetchEvents, delay);
       }
     } finally {
+      clearTimeout(timeout);
       if (serial === state.requestSerial) {
         state.inFlight = null;
         elements.progress.hidden = true;
@@ -1315,18 +1372,18 @@
     let pinch = null;
 
     elements.stage.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 && event.pointerType === "mouse") return;
+      if (pointers.size >= 2 || (event.button !== 0 && event.pointerType === "mouse")) return;
       stopAnimation();
       elements.stage.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const bounds = elements.stage.getBoundingClientRect();
       if (pointers.size === 1) {
-        drag = { startX: event.clientX, startView: state.viewStart, moved: false, target: event.target };
+        drag = { startX: event.clientX, startY: event.clientY, startView: state.viewStart, moved: false, target: event.target };
       } else if (pointers.size === 2) {
         const [first, second] = [...pointers.values()];
         const centerX = (first.x + second.x) / 2 - bounds.left;
         pinch = {
-          distance: Math.max(10, Math.abs(first.x - second.x)),
+          distance: Math.max(10, Math.hypot(first.x - second.x, first.y - second.y)),
           anchorDay: xToDay(centerX),
           span: state.viewSpan,
         };
@@ -1340,7 +1397,7 @@
       if (pinch && pointers.size >= 2) {
         const bounds = elements.stage.getBoundingClientRect();
         const [first, second] = [...pointers.values()];
-        const distance = Math.max(10, Math.abs(first.x - second.x));
+        const distance = Math.max(10, Math.hypot(first.x - second.x, first.y - second.y));
         const centerX = (first.x + second.x) / 2 - bounds.left;
         const span = pinch.span * (pinch.distance / distance);
         setView(pinch.anchorDay - (centerX / state.width) * span, span);
@@ -1348,7 +1405,7 @@
       }
       if (drag) {
         const deltaX = event.clientX - drag.startX;
-        if (Math.abs(deltaX) > 4) {
+        if (Math.hypot(deltaX, event.clientY - drag.startY) > (event.pointerType === "touch" ? 8 : 4)) {
           drag.moved = true;
           elements.stage.classList.add("is-dragging");
         }
@@ -1359,6 +1416,10 @@
     function finish(event) {
       if (!pointers.has(event.pointerId)) return;
       pointers.delete(event.pointerId);
+      if (pinch && pointers.size === 1) {
+        const [remaining] = pointers.values();
+        drag = { startX: remaining.x, startY: remaining.y, startView: state.viewStart, moved: true };
+      }
       if (pointers.size < 2) pinch = null;
       if (drag && !drag.moved && event.type === "pointerup") {
         const target = drag.target.closest ? drag.target.closest("[data-event-id]") : null;
@@ -1380,6 +1441,7 @@
     });
     elements.stage.addEventListener("pointerup", finish);
     elements.stage.addEventListener("pointercancel", finish);
+    elements.stage.addEventListener("lostpointercapture", finish);
 
     elements.stage.addEventListener(
       "wheel",
@@ -1420,9 +1482,9 @@
   async function selectEvent(eventId) {
     const cluster = state.clusters.get(eventId) || state.points.find((event) => event.id === eventId && event.kind === "cluster");
     if (cluster) {
-      const span = Math.min(state.viewSpan / 2, Math.max(1, cluster.zoomEnd - cluster.zoomStart) * 1.15);
+      const span = Math.min(state.viewSpan / 2, Math.max(1, state.viewSpan / 100, (cluster.zoomEnd - cluster.zoomStart) * 1.15));
       const center = (cluster.zoomStart + cluster.zoomEnd) / 2;
-      setView(center - span / 2, span);
+      animateTo(center - span / 2, span);
       elements.stage.focus({ preventScroll: true });
       return;
     }
@@ -1433,10 +1495,11 @@
     elements.detailPanel.hidden = false;
     elements.listToggle.setAttribute("aria-pressed", "false");
     elements.detailClose.focus({ preventScroll: true });
+    elements.detailContent.scrollTop = 0;
     elements.detailContent.innerHTML = `<p class="detail-kicker">Loading…</p>`;
     try {
       const response = await fetch(`api/event?id=${encodeURIComponent(eventId)}`);
-      if (!response.ok) throw new Error("This event is no longer in the database.");
+      if (!response.ok) throw new Error(response.status === 404 ? "This event is no longer in the database." : "Couldn’t load this event. Please try again.");
       const detail = await response.json();
       if (state.selectedId !== eventId) return;
       state.selectedId = detail.id;
@@ -1475,9 +1538,10 @@
   function renderDetail(detail) {
     const sections = [];
     sections.push(`<p class="detail-kicker">${escapeHtml(detail.date)}</p>`);
-    sections.push(`<h2>${escapeHtml(detail.title)}</h2>`);
+    const heading = detail.label && !detail.label.endsWith("…") ? detail.label : detail.title;
+    sections.push(`<h2>${escapeHtml(heading)}</h2>`);
     sections.push(`<div class="detail-actions"><button type="button" data-action="zoom-to-event">Zoom to this event</button></div>`);
-    if (detail.description) {
+    if (detail.description && detail.description.replace(/\.$/, "") !== heading) {
       sections.push(`<p class="detail-description">${escapeHtml(detail.description)}</p>`);
     }
     if (detail.license.name) {
@@ -1527,13 +1591,17 @@
     return sections.join("");
   }
 
-  function applyFilter(type, value, label, start, end) {
-    state.filters[type] = value;
-    state.filterLabels[type] = label;
+  function filtersChanged() {
     renderFilterChips();
     state.loaded = null;
     scheduleFetch(true);
     scheduleHashUpdate();
+  }
+
+  function applyFilter(type, value, label, start, end) {
+    state.filters[type] = value;
+    state.filterLabels[type] = label;
+    filtersChanged();
     if (["parent", "period", "subject"].includes(type) && Number.isFinite(start) && Number.isFinite(end)) {
       showRange(start, end);
     } else if (type === "history" && (state.viewSpan > HUMAN_SCALE_YEARS * DAYS_PER_YEAR || state.viewStart + state.viewSpan < HUMAN_HISTORY_START_DAY)) {
@@ -1542,12 +1610,11 @@
   }
 
   function removeFilter(type) {
-    delete state.filters[type];
-    delete state.filterLabels[type];
-    renderFilterChips();
-    state.loaded = null;
-    scheduleFetch(true);
-    scheduleHashUpdate();
+    for (const key of type ? [type] : FILTER_TYPES) {
+      delete state.filters[key];
+      delete state.filterLabels[key];
+    }
+    filtersChanged();
   }
 
   function renderFilterChips() {
@@ -1555,32 +1622,41 @@
       const type = button.dataset.history ? "history" : "topic";
       button.setAttribute("aria-pressed", String(state.filters[type] === button.dataset[type]));
     });
-    elements.activeFilters.innerHTML = FILTER_TYPES.filter((type) => state.filters[type])
+    const filters = FILTER_TYPES.filter((type) => state.filters[type]);
+    const tags = filters
       .map(
         (type) =>
           `<span class="filter-tag">${FILTER_TYPE_NAMES[type]} <b>${escapeHtml(state.filterLabels[type] || state.filters[type])}</b><button type="button" data-remove-filter="${type}" aria-label="Remove ${FILTER_TYPE_NAMES[type]} filter">×</button></span>`,
       )
       .join("");
+    elements.activeFilters.innerHTML = tags + (filters.length > 1
+      ? '<button type="button" class="text-button" data-remove-filter="">Clear all</button>' : "");
   }
 
   async function loadFilterLabels() {
     await Promise.all(
       FILTER_TYPES.filter((type) => state.filters[type] && !state.filterLabels[type]).map(async (type) => {
+        const value = state.filters[type];
         try {
-          const response = await fetch(`api/label?type=${type}&value=${encodeURIComponent(state.filters[type])}`);
+          const response = await fetch(`api/label?type=${type}&value=${encodeURIComponent(value)}`);
+          if (!response.ok) return;
           const data = await response.json();
-          state.filterLabels[type] = data.label;
-        } catch (error) {
-          state.filterLabels[type] = state.filters[type];
+          if (state.filters[type] === value) state.filterLabels[type] = data.label;
+        } catch {
+          // The chip falls back to the filter value.
         }
       }),
     );
     renderFilterChips();
   }
 
+  function searchDate(query) {
+    return query.toLowerCase() === "today" ? { day: state.maxDay - 0.5, spanDays: 1 } : Calendar.parseJump(query);
+  }
+
   function jumpOptionHtml(query) {
-    const target = query ? Calendar.parseJump(query) : null;
-    if (!target) return "";
+    const target = searchDate(query);
+    if (!target || target.day - target.spanDays / 2 >= state.maxDay || target.day + target.spanDays / 2 <= state.minDay) return "";
     return `<div class="search-group">Go to</div><button type="button" role="option" class="search-option is-jump" data-jump-day="${target.day}" data-jump-span="${target.spanDays}"><span class="option-label">${escapeHtml(query)}</span><span class="option-meta">↵</span></button>`;
   }
 
@@ -1616,6 +1692,12 @@
     };
     groups.sort((a, b) => rank(b) - rank(a));
     const html = [];
+    if (data.alternatives?.length) {
+      html.push('<div class="search-group">Did you mean</div>');
+      for (const name of data.alternatives) {
+        html.push(`<button type="button" class="search-option" role="option" data-correction="${escapeHtml(name)}"><span class="option-label">${escapeHtml(name)}</span><span class="option-meta">Search</span></button>`);
+      }
+    }
     for (const [title, items, meta] of groups) {
       if (!items.length) continue;
       html.push(`<div class="search-group">${title}</div>`);
@@ -1632,19 +1714,26 @@
 
   function canSuggest(query) {
     return state.online && elements.liveSearch.checked && !document.hidden && query.length >= 3 && query.length <= 100
-      && /\p{L}/u.test(query) && !/@|:\/\//.test(query) && !Calendar.parseJump(query);
+      && /\p{L}/u.test(query) && !/@|:\/\//.test(query) && !searchDate(query);
   }
 
   async function searchRequest(path, q) {
-    const response = await fetch(`api/${path}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q }),
-    });
-    if (!response.ok) throw new Error();
-    return response.json();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), path === "suggest" ? 15000 : 65000);
+    try {
+      const response = await fetch(`api/${path}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q }), signal: controller.signal,
+      });
+      if (!response.ok) throw new Error();
+      return await response.json();
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   function showSuggestions(html, chooseFirst = false) {
     elements.searchResults.innerHTML = html || '<div class="search-empty">No matches. Try another name or date.</div>';
+    elements.searchInput.removeAttribute("aria-activedescendant");
     const options = elements.searchResults.querySelectorAll(".search-option");
     options.forEach((option, index) => {
       option.id = `search-option-${index}`;
@@ -1655,7 +1744,7 @@
     elements.searchResults.hidden = false;
     elements.searchInput.setAttribute("aria-expanded", "true");
     state.activeOption = -1;
-    if (chooseFirst && options.length) chooseSearchOption(options[0]);
+    if (chooseFirst && options.length && !options[0].dataset.correction) chooseSearchOption(options[0]);
   }
 
   async function updateSearchResults(chooseFirst = false) {
@@ -1663,16 +1752,24 @@
     const serial = ++state.facetSerial;
     const query = elements.searchInput.value.trim();
     const jump = jumpOptionHtml(query);
+    if (jump && chooseFirst) return showSuggestions(jump, true);
     let data = { parents: [], people: [], topics: [], periods: [], events: [] };
     let warning = "";
+    state.facetController?.abort();
+    const controller = new AbortController();
+    state.facetController = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
     try {
-      const response = await fetch(`api/facets?q=${encodeURIComponent(query)}`);
+      const response = await fetch(`api/facets?q=${encodeURIComponent(query)}`, { signal: controller.signal });
       if (!response.ok) throw new Error();
       data = await response.json();
       if (serial !== state.facetSerial) return;
     } catch (error) {
       if (serial !== state.facetSerial) return;
       warning = '<div class="search-empty">Local search unavailable.</div>';
+    } finally {
+      clearTimeout(timeout);
+      if (state.facetController === controller) state.facetController = null;
     }
     const local = jump + facetOptionsHtml(data);
     if (!canSuggest(query)) {
@@ -1680,7 +1777,7 @@
         ? '<div class="search-empty">Live suggestions send searches to Wikidata. Change this in Sources &amp; data.</div>' : "";
       return showSuggestions(local + warning + hint, chooseFirst);
     }
-    const exact = [...data.parents, ...data.events, ...data.periods, ...data.topics]
+    const exact = [...data.parents, ...data.people, ...(data.subjects || []), ...data.events, ...data.periods, ...data.topics]
       .some((item) => item.label.toLowerCase() === query.toLowerCase());
     if (chooseFirst && (exact || data.topics.length)) return showSuggestions(local, true);
     showSuggestions(local + warning + '<div class="search-empty" role="status" data-searching>Searching Wikidata…</div>');
@@ -1690,8 +1787,9 @@
         const { items } = await searchRequest("suggest", query);
         if (serial !== state.facetSerial) return;
         if (state.activeOption !== -1) return elements.searchResults.querySelector("[data-searching]")?.remove();
-        const known = new Set([...data.parents, ...data.periods, ...data.events].map((item) => item.label.toLowerCase()));
-        data.discover = items.filter((item) => !known.has(item.label.toLowerCase())).slice(0, data.topics.length ? 2 : 4);
+        const known = new Set(data.parents.map((item) => item.value));
+        data.discover = items.filter((item) => !known.has(item.value)).slice(0, data.topics.length ? 2 : 4);
+        if (items.some((item) => item.label.toLowerCase() === query.toLowerCase())) data.alternatives = [];
         showSuggestions(facetOptionsHtml(data) + warning, chooseFirst);
       } catch {
         if (serial !== state.facetSerial) return;
@@ -1738,6 +1836,7 @@
   }
 
   function closeSearchResults() {
+    state.facetController?.abort();
     clearTimeout(state.facetTimer);
     state.facetSerial++;
     state.activeOption = -1;
@@ -1754,12 +1853,18 @@
   }
 
   function chooseSearchOption(option) {
+    if (option.dataset.correction) {
+      elements.searchInput.value = option.dataset.correction;
+      elements.searchInput.focus();
+      return updateSearchResults();
+    }
     if (option.dataset.filterType === "discover") return discoverSubject(option.dataset.value, option.dataset.label);
     if (state.selectedId) closeDetail();
     if (option.dataset.jumpDay !== undefined) {
       const day = parseFloat(option.dataset.jumpDay);
       const span = parseFloat(option.dataset.jumpSpan);
-      animateTo(day - span / 2, span, 700);
+      const start = day - span / 2;
+      animateTo(start, Math.min(span, state.maxDay - start), 700);
     } else if (option.dataset.filterType === "event") {
       const start = Number(option.dataset.start);
       const end = Number(option.dataset.end);
@@ -1796,11 +1901,12 @@
 
   function refreshOverview() {
     clearTimeout(state.overviewTimer);
-    const range = overviewRange();
-    const filterKey = filterQuery().toString();
-    state.overview = { ...range, filterKey, counts: null };
+    const range = { ...overviewRange(), filterKey: filterQuery().toString() };
+    const sameRange = state.overview?.start === range.start && state.overview.end === range.end
+      && state.overview.filterKey === range.filterKey;
+    if (!sameRange) elements.overviewChart.innerHTML = "";
+    state.overview = range;
     state.overviewTimer = setTimeout(async () => {
-      const serial = ++state.overviewSerial;
       const params = filterQuery();
       params.set("start", Math.floor(range.start));
       params.set("end", Math.ceil(range.end));
@@ -1808,20 +1914,15 @@
       try {
         const response = await fetch(`api/density?${params}`);
         const data = await response.json();
-        if (serial !== state.overviewSerial || !response.ok) return;
-        if (state.overview && state.overview.start === range.start && state.overview.filterKey === filterKey) {
-          state.overview.counts = data.counts;
-          drawOverviewChart();
-        }
-      } catch (error) {
-        if (serial === state.overviewSerial) elements.overviewChart.innerHTML = "";
+        if (state.overview !== range || !response.ok) return;
+        drawOverviewChart(data.counts);
+      } catch {
+        // Keep the current histogram through a temporary outage.
       }
     }, 220);
-    elements.overviewChart.innerHTML = "";
   }
 
-  function drawOverviewChart() {
-    const counts = state.overview.counts;
+  function drawOverviewChart(counts) {
     const highest = Math.log1p(Math.max(1, ...counts));
     const bars = counts
       .map((count, index) => {
@@ -1848,7 +1949,7 @@
     elements.overviewWindow.style.left = `${clampedLeft}%`;
     elements.overviewWindow.style.width = `${Math.max(0, Math.min(100 - clampedLeft, left + width - clampedLeft))}%`;
     elements.overviewStart.textContent = overviewLabel(overview.start, span);
-    elements.overviewEnd.textContent = overviewLabel(overview.end, span);
+    elements.overviewEnd.textContent = overviewLabel(Math.ceil(overview.end) - 1, span);
   }
 
   function resizeViewEdge(edge, day, start = state.viewStart, end = state.viewStart + state.viewSpan) {
@@ -1933,9 +2034,16 @@
       state.loaded = null;
       scheduleFetch(true);
     });
+    window.addEventListener("online", () => {
+      state.loaded = null;
+      state.failures = 0;
+      loadMeta();
+      scheduleFetch(true);
+    });
     document.addEventListener("visibilitychange", () => {
       clearTimeout(state.fetchTimer);
       if (!document.hidden) {
+        if (!state.hasMeta) loadMeta();
         state.loaded = null;
         scheduleFetch(true);
       }
@@ -1950,6 +2058,7 @@
       clearTimeout(state.facetTimer);
       state.facetSerial++;
       elements.searchInput.removeAttribute("aria-activedescendant");
+      state.facetController?.abort();
       elements.searchResults.setAttribute("aria-busy", "true");
       state.facetTimer = setTimeout(updateSearchResults, 90);
     });
@@ -2019,19 +2128,29 @@
       }
     });
     document.addEventListener("keydown", (event) => {
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open]") || event.defaultPrevented) return;
       const typing = event.target.closest && event.target.closest("input, textarea");
-      if (event.key === "/" && !typing) {
+      if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
         elements.searchInput.focus();
       } else if (event.key === "Escape" && !elements.detailPanel.hidden && !typing) {
         closeDetail();
+      } else if (event.key === "Escape" && !elements.eventList.hidden && (!typing || event.target === elements.listSearch && !event.target.value)) {
+        setListOpen(false);
+        elements.listToggle.focus();
       }
     });
 
     elements.homeLink.addEventListener("click", (event) => {
       event.preventDefault();
-      showNamedView("human");
+      if (state.selectedId) closeDetail();
+      if (!elements.eventList.hidden && window.innerWidth <= 860) setListOpen(false);
+      setExplorerOpen(false);
+      elements.listSearch.value = "";
+      setListMode(false);
+      elements.searchInput.value = "";
+      history.replaceState(null, "", location.pathname + location.search);
+      applyHashFromLocation();
     });
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -2041,6 +2160,7 @@
     });
 
     new ResizeObserver(() => {
+      revealCurrentChild();
       scheduleRender();
       scheduleFetch();
     }).observe(elements.stage);
@@ -2081,9 +2201,12 @@
   }
 
   async function loadMeta() {
+    clearTimeout(state.metaTimer);
     try {
       const response = await fetch("api/meta");
+      if (!response.ok) throw new Error();
       const meta = await response.json();
+      state.hasMeta = true;
       state.online = !!meta.live;
       elements.liveSearch.parentElement.hidden = !state.online;
       const histories = meta.histories || [];
@@ -2094,7 +2217,10 @@
         renderHistories();
       }
       elements.loadNearby.parentElement.hidden = !meta.live;
-      if (meta.first) state.minDay = meta.first.day;
+      if (meta.first && state.minDay !== meta.first.day) {
+        state.minDay = meta.first.day;
+        if (state.viewStart < state.minDay) setView(state.viewStart, state.viewSpan);
+      }
       if (meta.totalEvents === 0) {
         elements.summary.textContent = "This timeline has no events yet.";
       } else {
@@ -2110,7 +2236,9 @@
         + (meta.live ? " · Wikipedia timelines and year pages load on demand" : " · Offline mode")
         + ` · ${meta.timelinePages} timelines and ${meta.yearPages.length.toLocaleString("en-US")} year pages saved`;
     } catch (error) {
+      state.hasMeta = false;
       elements.summary.textContent = "Could not reach the WikiTimeline server.";
+      if (!document.hidden) state.metaTimer = setTimeout(loadMeta, 15000);
     }
   }
 
@@ -2146,7 +2274,10 @@
     elements.exploreToggle.addEventListener("click", () => setExplorerOpen(!elements.explorer.classList.contains("is-open")));
     elements.explorerScrim.addEventListener("click", () => setExplorerOpen(false));
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && elements.explorer.classList.contains("is-open")) setExplorerOpen(false);
+      if (event.key === "Escape" && elements.explorer.classList.contains("is-open")) {
+        event.preventDefault();
+        setExplorerOpen(false);
+      }
     });
     window.matchMedia("(max-width: 860px)").addEventListener("change", () => setExplorerOpen(false));
     const extraTopics = document.getElementById("extra-topics");
@@ -2193,38 +2324,23 @@
     });
   }
 
-  async function start() {
+  function start() {
     attachExplorerHandlers();
     attachPeriodHandlers();
     attachPointerHandlers();
     attachControlHandlers();
     attachOverviewHandlers();
     attachNavigatorHandlers();
-    await loadMeta();
+    loadMeta();
     state.width = Math.max(1, elements.stage.clientWidth);
     state.height = Math.max(1, elements.stage.clientHeight);
-    const saved = readHash();
-    state.filters = saved.filters;
-    setDetail(saved.detail);
-    state.organization = saved.organization;
-    state.regions = saved.regions;
-    state.periodFocus = saved.periodFocus;
-    state.periodLevel = saved.periodLevel;
-    state.listKey = null;
-    updatePeriodControls();
-    loadFilterLabels();
-    if (saved.start !== undefined) {
-      setView(saved.start, saved.span);
-    } else {
-      const [startDay, endDay] = namedViewRange("human");
-      setView(startDay, endDay - startDay);
-    }
-    if (saved.event) selectEvent(saved.event);
-    scheduleFetch(true);
+    applyHashFromLocation();
     window.addEventListener("hashchange", applyHashFromLocation);
   }
 
   function applyHashFromLocation() {
+    clearTimeout(state.hashTimer);
+    stopAnimation();
     const saved = readHash();
     state.filters = saved.filters;
     setDetail(saved.detail);
@@ -2238,6 +2354,10 @@
     state.loaded = null;
     loadFilterLabels();
     if (saved.start !== undefined) setView(saved.start, saved.span);
+    else {
+      const [start, end] = namedViewRange("human");
+      setView(start, end - start);
+    }
     scheduleFetch(true);
     if (saved.event && saved.event !== state.selectedId) selectEvent(saved.event);
     if (!saved.event && state.selectedId) closeDetail();

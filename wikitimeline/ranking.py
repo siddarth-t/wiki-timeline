@@ -9,6 +9,14 @@ CLUSTER_YEARS = 1_000_000
 DETAIL_FACTORS = (0.125, 0.35, 1, 3, 8)
 GLOBAL_CHANGE = re.compile(r"\b(world war [i12]+|global (?:conflict|pandemic)|industrial revolution|black death)\b", re.I)
 TURNING_POINT = re.compile(r"\b(independence|revolution|unification|abolition|peace treaty|first (?:human|crewed)|moon landing)\b", re.I)
+MAJOR_ACTION = re.compile(
+    r"\b(?:declares? (?:war|independence)|gains? independence|is (?:founded|abolished|assassinated)|"
+    r"unconditional surrender|instrument of surrender|surrender of|ceasefire (?:begins|takes effect)|"
+    r"signs? (?:the |a )?(?:declaration of independence|peace treaty)|declaration of independence [–—]|atomic bombings?|"
+    r"first (?:human|crewed|successful|powered|artificial)|is eradicated)\b|^(?:the )?assassination of\b", re.I
+)
+COMPETITION = re.compile(r"\b(?:world cup|olympics|grand prix|championships?|tournament)\b", re.I)
+BREAKTHROUGH = re.compile(r"\b(?:first (?:human|crewed|successful|powered|artificial)|moon landing|eradication|vaccine|pandemic)\b", re.I)
 LOCAL_ACTION = re.compile(r"\b(battle|siege|skirmish|military operation|raid)\b", re.I)
 CALENDAR_TITLE = re.compile(r"(?:\d+(?: BCE?| CE| AD)?|\d+(?:st|nd|rd|th) (?:century|millennium)(?: BCE?| CE)?)", re.I)
 KIND_SCOPES = {"birth": 30, "death": 30, "marriage": 5, "award": 1, "took_office": 5, "left_office": 5,
@@ -54,6 +62,12 @@ def display_range(kind, title, description, year, source, base, duration, depth)
         return max(1e6, abs(year) * 4) if kind != "discovery" else 1e9
     if source.startswith("enwiki:"):
         return 400 if base >= 50 else 100
+    if COMPETITION.search(title):
+        return 80
+    if BREAKTHROUGH.search(title) or BREAKTHROUGH.search(description or ""):
+        return 8000
+    if kind in ("beginning", "ending") and not GLOBAL_CHANGE.search(title):
+        return 500
     if LOCAL_ACTION.search(title) or LOCAL_ACTION.search(description or ""):
         return 500 / (4 ** max(0, depth - 2))
     if GLOBAL_CHANGE.search(title) or GLOBAL_CHANGE.search(description or ""):
@@ -106,8 +120,24 @@ def score(base, kind, title, description, year, source, view_years, focused=Fals
         return base
     if kind in ("award", "marriage", "took_office", "left_office", "significant_event"):
         base -= 18
-    elif GLOBAL_CHANGE.fullmatch(title) or TURNING_POINT.search(title):
+    elif kind in ("birth", "death"):
+        base -= min(22, 9 * math.log10(1 + view_years * 30))
+    elif kind == "point" and title.casefold().startswith(("fall of ", "collapse of ", "abolition of ")):
+        base += 16
+    elif kind in ("point", "year_entry", "timeline_entry") and MAJOR_ACTION.search(title):
         base += 12
+    elif kind == "milestone" and year >= RECENT_YEAR:
+        base += min(10, 3 * math.log10(max(1, view_years)))
+    elif kind != "year_entry" and year >= RECENT_YEAR and COMPETITION.search(title):
+        base -= min(24, 12 * math.log10(max(1, view_years / 4)))
+    elif GLOBAL_CHANGE.fullmatch(title) or TURNING_POINT.search(title):
+        base += 10
+    elif kind in ("launch", "discovery", "beginning", "point") and year >= RECENT_YEAR and (
+        BREAKTHROUGH.search(title) or BREAKTHROUGH.search(description or "")
+    ):
+        base += 14
+    elif kind in ("beginning", "ending") and year >= RECENT_YEAR:
+        base -= min(22, 8 * math.log10(1 + view_years * 8))
     elif kind == "span":
         base += min(8, 2 * math.log10(1 + duration_years))
     base -= 5 * depth

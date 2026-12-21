@@ -131,7 +131,10 @@ def replace_link(match):
 def to_plain_text(text):
     text = remove_markup_noise(text)
     text = expand_templates(text)
-    text = LINK_PATTERN.sub(replace_link, text)
+    # Multiline references and captions may continue beyond a year-page bullet.
+    text = re.split(r"\{\{(?:cite\b|sfn\b)|<ref\b", text, maxsplit=1, flags=re.I)[0]
+    while LINK_PATTERN.search(text):
+        text = LINK_PATTERN.sub(replace_link, text)
     text = EXTERNAL_LINK_PATTERN.sub(lambda match: match.group(1) or "", text)
     text = BOLD_ITALIC_PATTERN.sub("", text)
     text = TAG_PATTERN.sub("", text)

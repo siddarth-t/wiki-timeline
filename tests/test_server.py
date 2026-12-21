@@ -115,7 +115,7 @@ class BucketGridTests(unittest.TestCase):
         self.assertEqual(server.bucket_days(0.2), 1)
 
     def test_launcher_opens_the_bound_port(self):
-        with patch.object(server, "ThreadingHTTPServer") as http, patch("webbrowser.open") as browser:
+        with patch.object(server, "TimelineServer") as http, patch("webbrowser.open") as browser:
             http.return_value.server_port = 8765
             server.serve("example.db", "127.0.0.1", 0, open_browser=True, live_fetching=False)
             browser.assert_called_once_with("http://127.0.0.1:8765/")

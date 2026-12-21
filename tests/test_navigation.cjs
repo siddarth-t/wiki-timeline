@@ -7,7 +7,7 @@ const { test } = require("node:test");
 function load() {
   const elements = new Map();
   const context = {
-    URLSearchParams,
+    URLSearchParams, AbortController,
     window: { matchMedia: () => ({ matches: false }) },
     location: { hash: "" },
     requestAnimationFrame() {},
@@ -23,7 +23,7 @@ function load() {
         });
         return elements.get(id);
       },
-      createElement: () => ({ getContext: () => ({ measureText: text => ({ width: text.length * 7 }) }) }),
+      createElement: () => ({ dataset: {}, style: { setProperty() {} }, getContext: () => ({ measureText: text => ({ width: text.length * 7 }) }) }),
     },
   };
   vm.createContext(context);
@@ -34,7 +34,8 @@ function load() {
       readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, layoutSpans, animateMarker,
       retireElement, reuseElement, elementCache, Calendar, zoomToEvent, goToUnit, headingForView, facetOptionsHtml,
       renderAllEvents, closeSearchResults, updateSearchResults, namedViewRange, currentUnit, unitLabel, childrenOf, fetchEvents,
-      canSuggest, discoverSubject, renderHistories
+      canSuggest, discoverSubject, renderHistories, renderMarker, cardWidth, attachPointerHandlers,
+      markerDate, loadFilterLabels, refreshOverview, renderAxis, jumpOptionHtml
     };`);
     vm.runInContext(code, context);
   }
@@ -63,10 +64,13 @@ test("the four Explore views narrow from the universe to modern history", () => 
 test("background downloads poll only when enabled and visible", async () => {
   const context = load();
   const { app } = context;
-  context.AbortController = AbortController;
   app.elements.loadNearby.checked = true;
   const calls = [], delays = [];
-  context.setTimeout = (_, ms) => delays.push(ms);
+  context.setTimeout = (_, ms) => { delays.push(ms); return ms; };
+  context.clearTimeout = id => {
+    const index = delays.indexOf(id);
+    if (index !== -1) delays.splice(index, 1);
+  };
   context.fetch = async url => {
     calls.push(url);
     return { ok: true, json: async () => ({ fetching: 0, nearby: url.includes("nearby=1"), prefetchCount: 0 }) };
@@ -84,6 +88,81 @@ test("background downloads poll only when enabled and visible", async () => {
   await app.fetchEvents();
   assert.doesNotMatch(calls[2], /nearby/);
   assert.equal(delays.length, 1);
+});
+
+test("a vertical pinch becomes a pan after one finger lifts and cancels cleanly", () => {
+  const { app } = load();
+  Object.assign(app.state, { width: 800, viewStart: 0, viewSpan: 1000 });
+  app.attachPointerHandlers();
+  const touch = (type, pointerId, clientX, clientY) => app.elements.stage.handlers[type]({
+    pointerType: "touch", type, pointerId, clientX, clientY, target: {},
+  });
+  touch("pointerdown", 1, 400, 0);
+  touch("pointerdown", 2, 400, 100);
+  touch("pointermove", 2, 400, 200);
+  assert.equal(app.state.viewSpan, 500);
+  assert.equal(app.state.viewStart, 250);
+  touch("pointerup", 2, 400, 200);
+  touch("pointermove", 1, 560, 0);
+  assert.equal(app.state.viewStart, 150);
+  touch("pointercancel", 1, 560, 0);
+  touch("pointermove", 1, 100, 0);
+  assert.equal(app.state.viewStart, 150);
+});
+
+test("a stalled request preserves saved results, retries, and recovers", async () => {
+  const context = load();
+  const { app } = context;
+  const timers = new Map();
+  context.setTimeout = (fn, ms) => { timers.set(ms, fn); return ms; };
+  context.clearTimeout = ms => timers.delete(ms);
+  app.state.points = ["saved"];
+  context.fetch = (_, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason));
+  });
+  const stalled = app.fetchEvents();
+  timers.get(15000)();
+  await stalled;
+  assert.equal(app.state.loadError, "timeout");
+  assert.deepEqual(app.state.points, ["saved"]);
+  app.state.hasMeta = true;
+  context.fetch = async () => ({ ok: true, json: async () => ({ points: ["new"], spans: [], fetching: 0 }) });
+  await timers.get(3000)();
+  assert.equal(app.state.loadError, null);
+  assert.equal(app.state.failures, 0);
+  assert.deepEqual(app.state.points, ["new"]);
+});
+
+test("a late response cannot replace a newly selected period", async () => {
+  const context = load();
+  const { app } = context;
+  app.state.points = ["saved"];
+  context.fetch = async () => ({ ok: true, json: async () => ({ points: ["stale"] }) });
+  const pending = app.fetchEvents();
+  app.setView(100, 900);
+  await pending;
+  assert.deepEqual(app.state.points, ["saved"]);
+});
+
+test("a small phone fits both ends of the timeline without overlapping labels", () => {
+  const { app } = load();
+  Object.assign(app.state, { width: 288, height: 200, viewStart: 0, viewSpan: 1000,
+    points: [20, 990].map(start => ({ id: String(start), start, title: "A long event title", date: "1970", score: 50 })) });
+  const { placed, axisTop } = app.layoutPoints(8);
+  assert.equal(placed.length, 2);
+  assert.ok(placed.every(item => item.top >= 8 && item.top + 64 < axisTop));
+  assert.ok(placed[0].left + placed[0].width < placed[1].left);
+});
+
+test("ambiguous names show distinct descriptions and corrections are explicit", () => {
+  const { app } = load();
+  app.elements.searchInput.value = "mercury";
+  const html = app.facetOptionsHtml({ people: [], periods: [], events: [], parents: [], topics: [],
+    alternatives: ["Mercury & Co"], discover: ["planet", "chemical element"].map((detail, i) =>
+      ({ type: "discover", value: "Q" + i, label: "Mercury", detail })) });
+  assert.match(html, /planet/);
+  assert.match(html, /chemical element/);
+  assert.match(html, /data-correction="Mercury &amp; Co"/);
 });
 
 test("merged Wikipedia text keeps the author link, revision, license and changes", () => {
@@ -247,19 +326,38 @@ test("detail levels round-trip through links and ignore invalid input", () => {
   }
 });
 
+test("marker labels fit the layout and keep full text on hover after a live refresh", () => {
+  const { app } = load();
+  const event = { id: "launch", date: "July 1969", title: "Apollo 11 is launched from Kennedy Space Center",
+    label: "Launch of Apollo 11", preview: "Apollo 11 is launched from Kennedy Space Center in Florida." };
+  assert.ok(app.cardWidth(event, false) < app.cardWidth({ ...event, label: null }, false));
+  const layer = { appendChild() {} };
+  app.elements.pointLayer = app.elements.spanLayer = layer;
+  for (const span of [false, true]) {
+    const marker = app.renderMarker(event, span);
+    assert.ok(marker.innerHTML.includes(event.label));
+    assert.ok(marker.title.includes(event.preview));
+    const updated = app.renderMarker({ ...event, label: "Launch <updated>" }, span);
+    assert.equal(updated, marker);
+    assert.ok(updated.innerHTML.includes("Launch &lt;updated&gt;"));
+  }
+});
+
 test("close markers group into a zoom target while selected events stay accessible", () => {
   const { app } = load();
   app.state.viewSpan = 1e9;
   const items = [
-    { x: 100, event: { id: "a", title: "A", start: 1000, end: 1010, score: 80 } },
+    { x: 100, event: { id: "a", title: "A", label: "Short", start: 1000, end: 1010, score: 80 } },
     { x: 105, event: { id: "b", title: "B", start: 1200, end: 1210, score: 60 } },
     { x: 115, event: { id: "c", title: "C", start: 1400, end: 1410, score: 50 } },
   ];
   let groups = app.groupPoints(items);
   assert.equal(groups.length, 2);
   assert.equal(groups[0].event.zoomStart, 1000);
-  assert.equal(groups[0].event.zoomEnd, 1211);
-  assert.equal(groups[0].event.title, "A · +1");
+  assert.equal(groups[0].event.zoomEnd, 1201);
+  assert.equal(groups[0].event.groupCount, 2);
+  assert.equal(groups[0].event.title, "A");
+  assert.equal(groups[0].event.label, "Short");
   app.state.selectedId = "b";
   groups = app.groupPoints(items);
   assert.ok(groups.some(item => item.event.id === "b"));
@@ -336,6 +434,19 @@ test("calendar search rejects impossible days and malformed ages", () => {
   }
   assert.ok(Calendar.parseJump("2000-02-29"));
   assert.ok(Calendar.parseJump("13.8 billion years ago"));
+});
+
+test("calendar jumps use the exact year, month or day, including leap years and BCE", () => {
+  const { app } = load();
+  const { Calendar } = app;
+  for (const [query, year, month, day, length] of [
+    ["1945", 1945, 1, 1, 365], ["2000", 2000, 1, 1, 366], ["1 BCE", 0, 1, 1, 366],
+    ["February 2000", 2000, 2, 1, 29], ["December 1945", 1945, 12, 1, 31], ["7 May 1945", 1945, 5, 7, 1],
+  ]) {
+    const target = Calendar.parseJump(query);
+    assert.equal(target.spanDays, length);
+    assert.equal(target.day - target.spanDays / 2, Calendar.daysFromCivil(year, month, day));
+  }
 });
 
 test("one-day navigation excludes the following day, and ancient searches keep context", () => {
@@ -475,4 +586,91 @@ test("changing the period resets list pagination and ignores a stale response", 
   assert.match(app.elements.eventListItems.innerHTML, /Loading/);
   await callback();
   assert.match(app.elements.eventListItems.innerHTML, /No matching/);
+});
+
+test("group counts stay separate from labels and update on the same marker", () => {
+  const context = load();
+  const { app } = context;
+  app.elements.pointLayer = { appendChild() {} };
+  const create = context.document.createElement;
+  context.document.createElement = () => ({ ...create(), setAttribute(key, value) { this[key] = value; } });
+  const item = { id: "group", kind: "cluster", title: "A & B", date: "20 July 1969", groupCount: 4 };
+  app.state.viewSpan = 365250;
+  const marker = app.renderMarker(item, false);
+  assert.match(marker.innerHTML, /flag-count">\+3</);
+  assert.match(marker.innerHTML, /flag-title">A &amp; B</);
+  assert.match(marker["aria-label"], /4 highlights/);
+  assert.equal(app.markerDate(item), "1969");
+  app.renderMarker({ ...item, groupCount: 2 }, false);
+  assert.match(marker.innerHTML, /flag-count">\+1</);
+  app.state.viewSpan = 365;
+  assert.equal(app.markerDate(item), "20 July 1969");
+});
+
+test("a late filter label cannot rename a newer selection", async () => {
+  const context = load();
+  const { app } = context;
+  context.document.querySelectorAll = () => [];
+  app.state.filters = { person: "Q1" };
+  context.fetch = async () => ({ ok: true, json: async () => ({ label: "Old name" }) });
+  const pending = app.loadFilterLabels();
+  app.state.filters.person = "Q2";
+  app.state.filterLabels.person = "New name";
+  await pending;
+  assert.equal(app.state.filterLabels.person, "New name");
+  assert.doesNotMatch(app.elements.activeFilters.innerHTML, /Old name/);
+});
+
+test("a density response cannot overwrite a newer range with the same start", async () => {
+  const context = load();
+  const { app } = context;
+  let run;
+  context.setTimeout = fn => { run = fn; };
+  context.fetch = async () => ({ ok: true, json: async () => ({ counts: [1, 3] }) });
+  Object.assign(app.state, { minDay: 0, maxDay: 10000, viewStart: 0, viewSpan: 100 });
+  app.refreshOverview();
+  const pending = run();
+  app.state.viewSpan = 10;
+  app.refreshOverview();
+  await pending;
+  assert.equal(app.elements.overviewChart.innerHTML, "");
+  await run();
+  assert.match(app.elements.overviewChart.innerHTML, /<path/);
+});
+
+test("today is a one-day local jump and never a live suggestion", () => {
+  const { app } = load();
+  app.state.online = true;
+  app.elements.liveSearch.checked = true;
+  assert.equal(app.canSuggest("Today"), false);
+  const html = app.jumpOptionHtml("today");
+  assert.ok(html.includes(`data-jump-day="${app.state.maxDay - 0.5}"`));
+  assert.ok(html.includes('data-jump-span="1"'));
+});
+
+test("axis labels have room on both sides on a phone", () => {
+  const { app } = load();
+  const start = app.Calendar.daysFromCivil(-2000000000, 1, 1);
+  Object.assign(app.state, { width: 300, viewStart: start, viewSpan: -start });
+  let right = 0;
+  const labels = app.renderAxis().filter(part => part.includes("tick-label"));
+  assert.ok(labels.length);
+  for (const label of labels) {
+    const [, x, text] = label.match(/left:([\d.]+)px">([^<]+)</);
+    const half = text.length * 3.5;
+    assert.ok(Number(x) - half >= right);
+    right = Number(x) + half;
+    assert.ok(right <= app.state.width);
+  }
+});
+
+test("a failed request from a previous view does not show an error in the next one", async () => {
+  const context = load();
+  const { app } = context;
+  context.fetch = async () => { throw new Error("stale"); };
+  const pending = app.fetchEvents();
+  app.state.detail = 4;
+  await pending;
+  assert.equal(app.state.loadError, null);
+  assert.equal(app.state.inFlight, null);
 });

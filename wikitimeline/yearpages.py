@@ -143,6 +143,12 @@ def strip_separator(remainder):
     return body, True
 
 
+def incomplete(text):
+    return (not text.strip() or text.rstrip().endswith(":")
+            or any(mark in text for mark in ("[[", "]]", "{{", "}}", "|", "<!--", "-->"))
+            or bool(re.fullmatch(r"(?i)(?:January|February|March|April|May|June|July|August|September|October|November|December|WWII?)\.?", text)))
+
+
 def make_title(text):
     if len(text) <= 90:
         return text.rstrip(".")
@@ -274,7 +280,7 @@ def parse_year_page(page_title, wikitext):
             parent_date = (start, end)
             parent_world_war_two = world_war_two
         text = to_plain_text(content)
-        if len(text) < 3:
+        if len(text) < 3 or incomplete(text):
             continue
         links = [link for link in extract_links(content) if not is_date_title(link)][:MAX_LINKS_PER_ENTRY]
         entries.append(YearPageEntry(

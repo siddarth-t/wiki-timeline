@@ -222,31 +222,35 @@ const Calendar = (() => {
     if (match && MONTH_LOOKUP.has(match[1])) {
       const year = yearFromParts(match[2], match[3]);
       if (year === null) return null;
-      const start = daysFromCivil(astronomicalFromHistorical(year), MONTH_LOOKUP.get(match[1]), 1);
-      return { day: start + 15, spanDays: 75 };
+      return periodTarget(year, MONTH_LOOKUP.get(match[1]));
     }
     match = input.match(/^(ad |ce )?([\d,]+) ?(bce|bc|ce|ad|b\.c\.|b\.c\.e\.)?$/);
     if (match) {
       const year = yearFromParts(match[2], match[3]);
       if (year === null) return null;
-      const start = daysFromCivil(astronomicalFromHistorical(year), 1, 1);
-      return { day: start + 182, spanDays: 3 * DAYS_PER_YEAR };
+      return periodTarget(year);
     }
     match = input.match(/^-(\d+)$/);
     if (match) {
       const year = -yearFromParts(match[1]);
       if (!year) return null;
-      const start = daysFromCivil(astronomicalFromHistorical(year), 1, 1);
-      return { day: start + 182, spanDays: 3 * DAYS_PER_YEAR };
+      return periodTarget(year);
     }
     return null;
+  }
+
+  function periodTarget(year, month) {
+    const y = astronomicalFromHistorical(year);
+    const start = daysFromCivil(y, month || 1, 1);
+    const end = month && month < 12 ? daysFromCivil(y, month + 1, 1) : daysFromCivil(y + 1, 1, 1);
+    return { day: (start + end) / 2, spanDays: end - start };
   }
 
   function dayTarget(year, month, day) {
     if (year === null || month < 1 || month > 12 || day < 1 || day > 31) return null;
     const start = daysFromCivil(astronomicalFromHistorical(year), month, day);
     if (civilFromDays(start).day !== day) return null;
-    return { day: start + 0.5, spanDays: 21 };
+    return { day: start + 0.5, spanDays: 1 };
   }
 
   return {

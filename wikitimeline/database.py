@@ -42,6 +42,13 @@ CREATE INDEX IF NOT EXISTS events_by_end ON events(is_span, end_day);
 CREATE INDEX IF NOT EXISTS events_by_source ON events(source_key);
 CREATE INDEX IF NOT EXISTS events_by_subject ON events(subject_qid);
 CREATE INDEX IF NOT EXISTS events_by_score ON events(base_score);
+CREATE INDEX IF NOT EXISTS event_dates ON events(start_day, end_day) WHERE duplicate_of IS NULL;
+CREATE INDEX IF NOT EXISTS event_titles ON events(title, id) WHERE duplicate_of IS NULL;
+CREATE INDEX IF NOT EXISTS merged_events ON events(id) WHERE duplicate_of IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS omitted_events (event_id TEXT PRIMARY KEY);
+CREATE VIEW IF NOT EXISTS timeline_events AS
+    SELECT * FROM events WHERE id NOT IN (SELECT event_id FROM omitted_events);
 
 CREATE TABLE IF NOT EXISTS event_links (
     event_id TEXT NOT NULL,
@@ -93,6 +100,9 @@ CREATE TABLE IF NOT EXISTS entities (
     revision INTEGER,
     fetched_at TEXT
 );
+
+CREATE INDEX IF NOT EXISTS entity_names ON entities(label COLLATE NOCASE, qid);
+CREATE INDEX IF NOT EXISTS topic_events ON event_topics(topic, event_id);
 
 CREATE TABLE IF NOT EXISTS class_labels (
     qid TEXT PRIMARY KEY,

@@ -1,0 +1,14 @@
+services:
+  timeline:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      WIKITIMELINE_USER_AGENT: ${WIKITIMELINE_USER_AGENT:-}
+    volumes:
+      - timeline-data:/data
+
+volumes:
+  timeline-data:

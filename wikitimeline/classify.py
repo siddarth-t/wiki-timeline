@@ -5,7 +5,7 @@ TOPIC_RULES = [
         "war", "battle", "siege", "invasion", "military operation", "military campaign", "offensive", "campaign",
         "armed conflict", "massacre", "genocide", "bombing", "uprising", "rebellion", "revolt", "insurgency",
         "raid", "naval", "military", "conflict", "occupation", "evacuation", "landing operation", "airstrike",
-        "air raid", "surrender", "ceasefire", "armistice", "holocaust",
+        "air raid", "surrender", "ceasefire", "armistice", "holocaust", "hijacking", "terrorist attack", "suicide attack",
     ]),
     ("Space & astronomy", [
         "spaceflight", "space mission", "space probe", "space station", "artificial satellite", "rocket",
@@ -34,7 +34,7 @@ TOPIC_RULES = [
     ("Science & technology", [
         "scientific", "discovery", "invention", "technology", "theory", "experiment", "machine", "aircraft",
         "computer", "nuclear", "vaccine", "patent", "helicopter", "engine", "chemical", "physics", "medicine",
-        "first flight", "prototype",
+        "first flight", "prototype", "spacecraft", "spaceflight", "space probe", "space mission", "moon landing",
     ]),
     ("Religion", [
         "religio", "church", "schism", "ecumenical council", "crusade", "reformation", "pope", "papal",
@@ -141,19 +141,22 @@ def histories_for_text(text):
     return {HISTORY_TERMS[match[0]] for match in HISTORY_PATTERN.finditer(text)}
 
 
-def keyword_matches(text, keyword):
-    if len(keyword) <= 4:
-        return re.search(r"\b" + re.escape(keyword) + r"\b", text) is not None
-    return keyword in text
+def keyword_pattern(keywords):
+    terms = [re.escape(word) + (r"\b" if len(word) <= 4 else "") for word in keywords]
+    return re.compile(r"\b(?:" + "|".join(terms) + ")")
+
+
+TOPIC_PATTERNS = [(topic, keyword_pattern(words)) for topic, words in TOPIC_RULES]
+PLACE_PATTERN = keyword_pattern(PLACE_KEYWORDS)
+INCIDENT = re.compile(r"\b(?:aircraft|helicopter) (?=hijacking|accident|crash|disaster)")
 
 
 def topics_for_texts(texts):
-    found = []
-    lowered = [text.lower() for text in texts if text]
-    for topic, keywords in TOPIC_RULES:
-        if any(keyword_matches(text, keyword) for text in lowered for keyword in keywords):
-            found.append(topic)
-    return found
+    labels = [text.lower() for text in texts if text]
+    if any("newspaper" in label for label in labels):
+        labels = [label for label in labels if label != "scientific journal"]
+    text = INCIDENT.sub("", "\n".join(labels))
+    return [topic for topic, pattern in TOPIC_PATTERNS if pattern.search(text)]
 
 
 def is_place(class_labels):
@@ -163,4 +166,4 @@ def is_place(class_labels):
     for label in lowered:
         if any(exception in label for exception in PLACE_EXCEPTIONS):
             return False
-    return any(keyword_matches(label, keyword) for label in lowered for keyword in PLACE_KEYWORDS)
+    return any(PLACE_PATTERN.search(label) for label in lowered)

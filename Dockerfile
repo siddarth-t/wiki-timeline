@@ -18,6 +18,6 @@ USER timeline
 
 EXPOSE 8000
 VOLUME ["/data"]
-HEALTHCHECK --interval=30s --timeout=5s CMD curl --fail --silent http://127.0.0.1:${PORT}/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s CMD curl --fail --silent http://127.0.0.1:${PORT}/readyz || exit 1
 
 CMD ["python", "timeline.py", "serve", "--quiet"]

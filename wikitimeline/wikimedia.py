@@ -67,7 +67,8 @@ class WikimediaClient:
                 return data
             except (TransientFetchError, json.JSONDecodeError) as error:
                 if attempt == self.max_attempts:
-                    raise TransientFetchError(f"giving up on {base_url} after {attempt} attempts: {error}")
+                    raise TransientFetchError(f"giving up on {base_url} after {attempt} attempts: {error}",
+                                              getattr(error, "wait_seconds", None)) from error
                 delay = getattr(error, "wait_seconds", None) or min(60, 5 * 2 ** attempt)
                 self.log(f"  retrying in {delay}s ({error})")
                 time.sleep(delay)
