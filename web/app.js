@@ -204,7 +204,7 @@
 
   function cardWidth(event, major) {
     const titleWidth = textWidth(event.label || event.title, `${major ? 600 : 500} 13px ${TEXT_FONT}`);
-    const badgeWidth = event.groupCount ? 24 + String(event.groupCount - 1).length * 7 : 0;
+    const badgeWidth = event.groupCount ? 26 + String(event.groupCount).length * 14 : 0;
     const dateWidth = textWidth(markerDate(event), `11px ${MONO_FONT}`) + badgeWidth;
     if (state.width >= 260 && state.width < 480) return Math.min(184, Math.floor(state.width / 2) - 10);
     const natural = Math.ceil(Math.max(titleWidth, dateWidth)) + 24;
@@ -253,6 +253,7 @@
   }
 
   function setView(start, span) {
+    dateRequest++;
     const view = clampView(start, span);
     state.viewStart = view.start;
     state.viewSpan = view.span;
@@ -314,6 +315,7 @@
   }
 
   function stopAnimation() {
+    dateRequest++;
     state.animation = null;
   }
 
@@ -433,26 +435,27 @@
   }
 
   function groupPoints(items) {
-    state.clusters.clear();
+    const previous = state.clusters;
+    state.clusters = new Map();
     if (state.viewSpan <= 14) return items;
+    const grouped = state.selectedId && [...previous.values()].some(group =>
+      group.current === state.selectedId || group.selected === state.selectedId);
+    const selected = grouped ? null : state.selectedId;
     const groups = [];
     for (const item of [...items].sort((a, b) => a.x - b.x)) {
       const last = groups[groups.length - 1];
       if (last && item.x - last[0].x < 12 && item.event.kind !== "cluster" && last[0].event.kind !== "cluster"
-          && item.event.id !== state.selectedId && last[0].event.id !== state.selectedId) last.push(item);
+          && item.event.id !== selected && last[0].event.id !== selected) last.push(item);
       else groups.push([item]);
     }
     return groups.map((group) => {
       if (group.length === 1) return group[0];
-      const leader = group.reduce((best, item) => priority(item.event, best.event) < 0 ? item : best);
-      const event = {
-        ...leader.event, id: `cluster:${leader.event.id}`, kind: "cluster",
-        groupCount: group.length,
-        zoomStart: Math.min(...group.map((item) => item.event.start)),
-        zoomEnd: Math.max(...group.map((item) => item.event.start + 1)),
-      };
-      state.clusters.set(event.id, event);
-      return { event, x: leader.x };
+      const members = group.map(item => item.event).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+      const leader = members[0];
+      const current = previous.get(leader.id)?.current;
+      const index = Math.max(0, members.findIndex(item => item.id === (current || state.selectedId)));
+      state.clusters.set(leader.id, { members, current: members[index].id, selected: state.selectedId });
+      return { event: { ...leader, groupCount: members.length, index }, x: group.find(item => item.event === leader).x };
     });
   }
 
@@ -938,7 +941,7 @@
 
   function listItem(item) {
     const classes = `list-item${item.span ? " is-span" : ""}${item.id === state.selectedId ? " is-selected" : ""}`;
-    return `<button type="button" class="${classes}" data-event-id="${escapeHtml(item.id)}" style="--topic-color:${topicColor(item.topic)}"><span class="list-title">${escapeHtml(item.title)}</span><span class="list-date">${escapeHtml(item.date)}</span></button>`;
+    return `<div class="${classes}" data-event-id="${escapeHtml(item.id)}" data-start="${item.start}" data-end="${item.end}" style="--topic-color:${topicColor(item.topic)}"><button type="button" class="list-title">${escapeHtml(item.title)}</button><button type="button" class="list-date" title="Zoom to date">${escapeHtml(item.date)}</button></div>`;
   }
 
   function setListMode(all) {
@@ -1090,7 +1093,11 @@
     elements.eventListItems.addEventListener("click", (event) => {
       if (event.target.closest("[data-show-all], [data-retry]")) return setListMode(true);
       const item = event.target.closest("[data-event-id]");
-      if (item) selectEvent(item.dataset.eventId);
+      if (item && event.target.closest(".list-date")) {
+        const { start, end } = item.dataset;
+        if (window.matchMedia("(max-width: 860px)").matches) setListOpen(false);
+        focusDate({ start: Number(start), end: Number(end), span: item.classList.contains("is-span") });
+      } else if (item) selectEvent(item.dataset.eventId);
     });
     elements.eventListItems.addEventListener("pointerover", (event) => {
       const item = event.target.closest("[data-event-id]");
@@ -1131,7 +1138,9 @@
 
     const pointLayout = layoutPoints(spanLayout.height + 4, spanLayout.compact);
     for (const item of pointLayout.placed) {
+      const member = state.clusters.get(item.event.id)?.members[item.event.index] || item.event;
       const card = renderMarker(item.event, false);
+      const selected = member.id === state.selectedId;
       card.style.left = `${item.x.toFixed(1)}px`;
       card.style.top = `${item.top.toFixed(0)}px`;
       card.style.transform = `translateX(${(item.left - item.x).toFixed(1)}px)`;
@@ -1139,14 +1148,16 @@
       card.style.setProperty("--anchor", `${(item.x - item.left).toFixed(1)}px`);
       card.classList.toggle("align-right", item.alignRight);
       card.classList.toggle("is-major", item.major);
-      card.classList.toggle("is-selected", item.event.id === state.selectedId);
+      card.classList.toggle("is-selected", selected);
       const stem = reuseElement(`stem:${item.event.id}`, () => createDecoration("event-stem", item.event));
+      stem.style.setProperty("--topic-color", topicColor(member.topic));
       stem.style.left = `${item.x.toFixed(1)}px`;
       stem.style.top = `${(item.top + 11).toFixed(0)}px`;
       stem.style.height = `${Math.max(0, pointLayout.axisTop - item.top - 11)}px`;
       const dot = reuseElement(`dot:${item.event.id}`, () => createDecoration("event-dot", item.event));
-      stem.classList.toggle("is-selected", item.event.id === state.selectedId);
-      dot.classList.toggle("is-selected", item.event.id === state.selectedId);
+      stem.classList.toggle("is-selected", selected);
+      dot.classList.toggle("is-selected", selected);
+      dot.style.setProperty("--topic-color", topicColor(member.topic));
       dot.style.left = `${item.x.toFixed(1)}px`;
       dot.style.top = `${(pointLayout.axisTop - 3.5).toFixed(1)}px`;
       animateMarker(card, pointLayout.axisTop - item.top - 11);
@@ -1199,30 +1210,81 @@
   function renderMarker(event, span) {
     const key = `${span ? "span" : "card"}:${event.id}`;
     const element = reuseElement(key, () => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = span ? "stratum" : "event-flag";
-      button.dataset.eventId = event.id;
-      (span ? elements.spanLayer : elements.pointLayer).appendChild(button);
-      return button;
+      const marker = document.createElement("div");
+      marker.className = span ? "stratum" : "event-flag";
+      marker.dataset.eventId = event.id;
+      (span ? elements.spanLayer : elements.pointLayer).appendChild(marker);
+      return marker;
     });
-    const label = event.label || event.title;
-    const preview = event.preview || event.title;
-    const date = markerDate(event);
     const count = event.groupCount || 0;
-    if (element.markerLabel !== label || element.markerDate !== date || element.markerCount !== count) {
-      element.markerLabel = label;
-      element.markerDate = date;
-      element.markerCount = count;
-      const badge = count ? `<span class="flag-count">+${count - 1}</span>` : "";
-      element.innerHTML = span
-        ? `<span class="stratum-label">${escapeHtml(label)} <span class="stratum-date">${escapeHtml(date)}</span></span>`
-        : `<span class="flag-meta"><span class="flag-date">${escapeHtml(date)}</span>${badge}</span><span class="flag-title">${escapeHtml(label)}</span>`;
+    const index = event.index || 0;
+    const member = state.clusters.get(event.id)?.members[index] || event;
+    element.member = member;
+    const label = escapeHtml(member.label || member.title);
+    const date = escapeHtml(markerDate(member));
+    const zoom = `<button type="button" data-action="zoom" title="Zoom to ${escapeHtml(member.date)}" class="${span ? "stratum" : "flag"}-date">${date}</button>`;
+    const badge = count ? `<button type="button" data-action="next" title="Next event in group" aria-label="Next event, ${index + 1} of ${count}" class="flag-count">${index + 1}/${count}</button>` : "";
+    const html = span
+      ? `<button type="button" class="stratum-label">${label}</button>${zoom}`
+      : `<span class="flag-meta">${badge}${zoom}</span><button type="button" class="flag-title">${label}</button>`;
+    if (element.markerHtml !== html) {
+      const refocus = document.activeElement && element.querySelector(".flag-count") === document.activeElement;
+      element.markerHtml = html;
+      element.innerHTML = html;
+      if (refocus) element.querySelector(".flag-count")?.focus({ preventScroll: true });
     }
-    element.style.setProperty("--topic-color", topicColor(event.topic));
-    element.title = event.groupCount ? `${event.groupCount} highlights · Zoom in to explore\n${preview}` : `${preview} (${event.date})`;
-    if (count) element.setAttribute("aria-label", `${label}, ${event.date}. ${count} highlights. Zoom in to explore`);
+    element.style.setProperty("--topic-color", topicColor(member.topic));
+    element.title = `${member.preview || member.title} (${member.date})`;
     return element;
+  }
+
+  function activateMarker(target) {
+    const marker = target.closest?.("[data-event-id]");
+    if (!marker?.member) return;
+    const action = target.dataset.action;
+    if (action === "next") {
+      const group = state.clusters.get(marker.dataset.eventId);
+      if (!group) return;
+      const index = group.members.findIndex(item => item.id === group.current);
+      group.current = group.members[(index + 1) % group.members.length].id;
+      scheduleRender();
+    } else if (action === "zoom") {
+      focusDate(marker.member);
+    } else {
+      selectEvent(marker.member.id);
+    }
+  }
+
+  let dateRequest = 0;
+
+  async function focusDate({ start, end, span }) {
+    stopAnimation();
+    if (span) return showRange(start, end + 1, 0);
+    const token = dateRequest;
+    const age = Math.max(0, (Calendar.daysFromCivil(1950, 1, 1) - start) / DAYS_PER_YEAR);
+    const minimum = Math.max(7, Math.round(age / 2), Math.round((age - 10000) * DAYS_PER_YEAR * 0.005));
+    // Count outward in both directions, excluding events on the center date.
+    const radii = Array.from({ length: 12 }, (_, i) => minimum * 2 ** i);
+    const params = filterQuery();
+    params.set("edges", [...radii.map(r => start - r).reverse(), start, start + 1, ...radii.map(r => start + 1 + r)].join(","));
+    let radius = minimum * 4;
+    try {
+      const response = await fetch(`api/counts?${params}`, { signal: AbortSignal.timeout(1800) });
+      if (response.ok) {
+        const { counts } = await response.json();
+        let nearby = 0;
+        for (const [i, r] of radii.entries()) {
+          nearby += counts[radii.length - 1 - i] + counts[radii.length + 1 + i];
+          if (nearby >= 8 || (nearby >= 3 && i >= 4)) {
+            radius = r;
+            break;
+          }
+        }
+      }
+    } catch {
+      // Fall back to an age-based window when counts are unavailable.
+    }
+    if (token === dateRequest && !state.animation) animateTo(start - radius, 2 * radius);
   }
 
   function createDecoration(className, event) {
@@ -1422,8 +1484,7 @@
       }
       if (pointers.size < 2) pinch = null;
       if (drag && !drag.moved && event.type === "pointerup") {
-        const target = drag.target.closest ? drag.target.closest("[data-event-id]") : null;
-        if (target) selectEvent(target.dataset.eventId);
+        activateMarker(drag.target);
       }
       if (pointers.size === 0) {
         drag = null;
@@ -1470,17 +1531,14 @@
       animateTo(anchorDay - ((event.clientX - bounds.left) / state.width) * span, span, 300);
     });
 
-    elements.stage.addEventListener("keydown", (event) => {
-      if (handleNavigationKey(event)) return;
-      if ((event.key === "Enter" || event.key === " ") && event.target.dataset.eventId) {
-        event.preventDefault();
-        selectEvent(event.target.dataset.eventId);
-      }
+    elements.stage.addEventListener("keydown", handleNavigationKey);
+    elements.stage.addEventListener("click", event => {
+      if (event.detail === 0) activateMarker(event.target);
     });
   }
 
   async function selectEvent(eventId) {
-    const cluster = state.clusters.get(eventId) || state.points.find((event) => event.id === eventId && event.kind === "cluster");
+    const cluster = state.points.find((event) => event.id === eventId && event.kind === "cluster");
     if (cluster) {
       const span = Math.min(state.viewSpan / 2, Math.max(1, state.viewSpan / 100, (cluster.zoomEnd - cluster.zoomStart) * 1.15));
       const center = (cluster.zoomStart + cluster.zoomEnd) / 2;
@@ -1507,6 +1565,7 @@
       elements.detailContent.innerHTML = renderDetail(detail);
       elements.detailContent.dataset.start = detail.start;
       elements.detailContent.dataset.end = detail.end;
+      elements.detailContent.dataset.span = detail.span;
     } catch (error) {
       if (state.selectedId !== eventId) return;
       elements.detailContent.innerHTML = `<p>${escapeHtml(error.message)}</p>`;
@@ -1537,7 +1596,7 @@
 
   function renderDetail(detail) {
     const sections = [];
-    sections.push(`<p class="detail-kicker">${escapeHtml(detail.date)}</p>`);
+    sections.push(`<button type="button" data-action="zoom-to-event" title="Zoom to date" class="detail-kicker">${escapeHtml(detail.date)}</button>`);
     const heading = detail.label && !detail.label.endsWith("…") ? detail.label : detail.title;
     sections.push(`<h2>${escapeHtml(heading)}</h2>`);
     sections.push(`<div class="detail-actions"><button type="button" data-action="zoom-to-event">Zoom to this event</button></div>`);
@@ -2120,7 +2179,7 @@
       if (event.target.closest("[data-action='zoom-to-event']")) {
         const start = parseFloat(elements.detailContent.dataset.start);
         const end = parseFloat(elements.detailContent.dataset.end);
-        zoomToEvent(start, end);
+        focusDate({ start, end, span: elements.detailContent.dataset.span === "true" });
         if (window.matchMedia("(max-width: 860px)").matches) {
           closeDetail();
           setListOpen(false);

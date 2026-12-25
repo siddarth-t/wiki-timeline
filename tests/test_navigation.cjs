@@ -7,7 +7,7 @@ const { test } = require("node:test");
 function load() {
   const elements = new Map();
   const context = {
-    URLSearchParams, AbortController,
+    URLSearchParams, AbortController, AbortSignal,
     window: { matchMedia: () => ({ matches: false }) },
     location: { hash: "" },
     requestAnimationFrame() {},
@@ -34,7 +34,7 @@ function load() {
       readHash, showTimelineEvent, filterQuery, periodChoices, groupPoints, layoutPoints, layoutSpans, animateMarker,
       retireElement, reuseElement, elementCache, Calendar, zoomToEvent, goToUnit, headingForView, facetOptionsHtml,
       renderAllEvents, closeSearchResults, updateSearchResults, namedViewRange, currentUnit, unitLabel, childrenOf, fetchEvents,
-      canSuggest, discoverSubject, renderHistories, renderMarker, cardWidth, attachPointerHandlers,
+      canSuggest, discoverSubject, renderHistories, renderMarker, activateMarker, focusDate, cardWidth, attachPointerHandlers,
       markerDate, loadFilterLabels, refreshOverview, renderAxis, jumpOptionHtml
     };`);
     vm.runInContext(code, context);
@@ -343,7 +343,7 @@ test("marker labels fit the layout and keep full text on hover after a live refr
   }
 });
 
-test("close markers group into a zoom target while selected events stay accessible", () => {
+test("close markers cycle through real events without changing the view", () => {
   const { app } = load();
   app.state.viewSpan = 1e9;
   const items = [
@@ -353,8 +353,15 @@ test("close markers group into a zoom target while selected events stay accessib
   ];
   let groups = app.groupPoints(items);
   assert.equal(groups.length, 2);
-  assert.equal(groups[0].event.zoomStart, 1000);
-  assert.equal(groups[0].event.zoomEnd, 1201);
+  const marker = { dataset: { eventId: "a" }, member: items[0].event };
+  const next = { dataset: { action: "next" }, closest: () => marker };
+  app.activateMarker(next);
+  groups = app.groupPoints(items);
+  assert.equal(groups[0].event.index, 1);
+  assert.equal(app.state.clusters.get("a").current, "b");
+  app.activateMarker(next);
+  assert.equal(app.groupPoints(items)[0].event.index, 0);
+  assert.equal(app.state.viewSpan, 1e9);
   assert.equal(groups[0].event.groupCount, 2);
   assert.equal(groups[0].event.title, "A");
   assert.equal(groups[0].event.label, "Short");
@@ -597,12 +604,12 @@ test("group counts stay separate from labels and update on the same marker", () 
   const item = { id: "group", kind: "cluster", title: "A & B", date: "20 July 1969", groupCount: 4 };
   app.state.viewSpan = 365250;
   const marker = app.renderMarker(item, false);
-  assert.match(marker.innerHTML, /flag-count">\+3</);
+  assert.match(marker.innerHTML, /flag-count">1\/4</);
   assert.match(marker.innerHTML, /flag-title">A &amp; B</);
-  assert.match(marker["aria-label"], /4 highlights/);
+  assert.match(marker.innerHTML, /Next event, 1 of 4/);
   assert.equal(app.markerDate(item), "1969");
   app.renderMarker({ ...item, groupCount: 2 }, false);
-  assert.match(marker.innerHTML, /flag-count">\+1</);
+  assert.match(marker.innerHTML, /flag-count">1\/2</);
   app.state.viewSpan = 365;
   assert.equal(app.markerDate(item), "20 July 1969");
 });
@@ -673,4 +680,32 @@ test("a failed request from a previous view does not show an error in the next o
   await pending;
   assert.equal(app.state.loadError, null);
   assert.equal(app.state.inFlight, null);
+});
+
+test("date actions fit inclusive ranges and center points using filtered neighboring dates", async () => {
+  const context = load();
+  const { app } = context;
+  context.window.matchMedia = () => ({ matches: true });
+  app.state.filters = { topic: "science" };
+  await app.focusDate({ start: 100, end: 119, span: true });
+  assert.equal(app.state.viewStart, 100);
+  assert.equal(app.state.viewSpan, 20);
+  let request;
+  context.fetch = async url => {
+    request = url;
+    const counts = Array(25).fill(0);
+    counts[12] = 200;
+    counts[10] = counts[14] = 4;
+    return { ok: true, json: async () => ({ counts }) };
+  };
+  await app.focusDate({ start: 2000 });
+  assert.match(request, /topic=science/);
+  assert.equal(app.state.viewStart + app.state.viewSpan / 2, 2000);
+  assert.equal(app.state.viewSpan, 28);
+  await app.focusDate({ start: -100000000 });
+  assert.ok(app.state.viewSpan > 100000);
+  const pending = app.focusDate({ start: 2000 });
+  app.setView(123, 10);
+  await pending;
+  assert.equal(app.state.viewStart, 123);
 });

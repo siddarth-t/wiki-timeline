@@ -5,7 +5,7 @@
 - **Step through periods**: the title above the timeline names the period you are in (Human history, 20th century, 1940s, 1942, June 1942…). The ◀ ▶ buttons, or the left and right arrow keys, go to the previous or next one. The breadcrumbs above the title go back out to any larger period.
 - **Zoom one level at a time**: the zoom buttons are named after the level they go to (for example "− Decade" and "+ Month"). The up and down arrow keys do the same. The row of smaller periods under the title counts events starting in each period; click one to go into it.
 - **Detail**: move the slider left to focus on major events or right to show more specific ones. The five levels are saved in the URL. Counts include records hidden at the current scale.
-- A **+ count** beside a date shows how many other highlights share that marker. Select it to zoom in on their start dates.
+- Select a **title** to open details or a **date** to zoom to the range or center a single event among nearby events. A counter like **1/4** shows your position in a group. Select it to advance, wrapping back to the first event.
 - The WikiTimeline logo resets the view to human history. Use **Clear all** to remove multiple filters while keeping your current dates.
 - **Events** opens a panel with two views. Highlights groups selected events by date. All events lets you search and page through every stored record overlapping the visible period and matching the active filters, even when its marker is hidden. Records that started earlier appear last. Select an event to see its details.
 - **Pan and zoom freely**: drag the timeline, or scroll or pinch over it. Zooming keeps the point under the pointer fixed. Shift with the left and right arrow keys pans a little.
