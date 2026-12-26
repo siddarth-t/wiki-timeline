@@ -2,7 +2,7 @@
 
 [WikiTimeline](../README.md)
 
-Deploy as a Python or Docker web service with persistent storage for SQLite. Static hosting such as GitHub Pages cannot run the database-backed API.
+For static hosting such as GitHub Pages, see the [static build guide](pages.md). The following instructions run the Python API with persistent storage for SQLite.
 
 Server settings:
 

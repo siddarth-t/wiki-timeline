@@ -1,4 +1,5 @@
 (() => {
+  const requestData = (...args) => (window.timelineRequest || fetch)(...args);
   const DAYS_PER_YEAR = Calendar.DAYS_PER_YEAR;
   const MIN_VIEW_DAYS = 1;
   const axisHeight = () => state.height < 360 || state.width < 560 ? 38 : 58;
@@ -925,7 +926,7 @@
     const params = filterQuery();
     params.set("edges", [...children.map((child) => Math.floor(child.start)), Math.ceil(children[children.length - 1].end)].join(","));
     try {
-      const response = await fetch(`api/counts?${params}`);
+      const response = await requestData(`api/counts?${params}`);
       const data = await response.json();
       if (!response.ok || state.childCounts.key !== key) return;
       state.childCounts = { key, counts: data.counts };
@@ -973,7 +974,7 @@
     elements.eventListItems.innerHTML = '<p class="list-more">Loading events…</p>';
     state.listTimer = setTimeout(async () => {
       try {
-        const response = await fetch(`api/list?${key}`);
+        const response = await requestData(`api/list?${key}`);
         if (!response.ok) throw new Error();
         const { items, total } = await response.json();
         if (state.listKey !== key) return;
@@ -1269,7 +1270,7 @@
     params.set("edges", [...radii.map(r => start - r).reverse(), start, start + 1, ...radii.map(r => start + 1 + r)].join(","));
     let radius = minimum * 4;
     try {
-      const response = await fetch(`api/counts?${params}`, { signal: AbortSignal.timeout(1800) });
+      const response = await requestData(`api/counts?${params}`, { signal: AbortSignal.timeout(1800) });
       if (response.ok) {
         const { counts } = await response.json();
         let nearby = 0;
@@ -1340,7 +1341,7 @@
       && view.start === Math.floor(state.viewStart) && view.end === Math.ceil(state.viewStart + state.viewSpan);
     elements.progress.hidden = false;
     try {
-      const response = await fetch(`api/events?${params}`, {
+      const response = await requestData(`api/events?${params}`, {
         signal: controller.signal, headers: { "X-Timeline-View": state.viewer },
       });
       const data = await response.json();
@@ -1432,6 +1433,7 @@
     const pointers = new Map();
     let drag = null;
     let pinch = null;
+    let emptyClicks = 0;
 
     elements.stage.addEventListener("pointerdown", (event) => {
       if (pointers.size >= 2 || (event.button !== 0 && event.pointerType === "mouse")) return;
@@ -1483,7 +1485,10 @@
         drag = { startX: remaining.x, startY: remaining.y, startView: state.viewStart, moved: true };
       }
       if (pointers.size < 2) pinch = null;
-      if (drag && !drag.moved && event.type === "pointerup") {
+      // Pointer capture retargets double-clicks to the stage, even over a button.
+      const clicked = drag && !drag.moved && event.type === "pointerup";
+      emptyClicks = clicked && drag.target === elements.stage ? emptyClicks + 1 : 0;
+      if (clicked) {
         activateMarker(drag.target);
       }
       if (pointers.size === 0) {
@@ -1524,7 +1529,8 @@
     );
 
     elements.stage.addEventListener("dblclick", (event) => {
-      if (event.target.closest("[data-event-id]")) return;
+      if (emptyClicks < 2 || event.target !== elements.stage) return;
+      emptyClicks = 0;
       const bounds = elements.stage.getBoundingClientRect();
       const anchorDay = xToDay(event.clientX - bounds.left);
       const span = state.viewSpan / (event.shiftKey ? 0.4 : 2.5);
@@ -1556,7 +1562,7 @@
     elements.detailContent.scrollTop = 0;
     elements.detailContent.innerHTML = `<p class="detail-kicker">Loading…</p>`;
     try {
-      const response = await fetch(`api/event?id=${encodeURIComponent(eventId)}`);
+      const response = await requestData(`api/event?id=${encodeURIComponent(eventId)}`);
       if (!response.ok) throw new Error(response.status === 404 ? "This event is no longer in the database." : "Couldn’t load this event. Please try again.");
       const detail = await response.json();
       if (state.selectedId !== eventId) return;
@@ -1697,7 +1703,7 @@
       FILTER_TYPES.filter((type) => state.filters[type] && !state.filterLabels[type]).map(async (type) => {
         const value = state.filters[type];
         try {
-          const response = await fetch(`api/label?type=${type}&value=${encodeURIComponent(value)}`);
+          const response = await requestData(`api/label?type=${type}&value=${encodeURIComponent(value)}`);
           if (!response.ok) return;
           const data = await response.json();
           if (state.filters[type] === value) state.filterLabels[type] = data.label;
@@ -1780,7 +1786,7 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), path === "suggest" ? 15000 : 65000);
     try {
-      const response = await fetch(`api/${path}`, {
+      const response = await requestData(`api/${path}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q }), signal: controller.signal,
       });
       if (!response.ok) throw new Error();
@@ -1819,7 +1825,7 @@
     state.facetController = controller;
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
-      const response = await fetch(`api/facets?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+      const response = await requestData(`api/facets?q=${encodeURIComponent(query)}`, { signal: controller.signal });
       if (!response.ok) throw new Error();
       data = await response.json();
       if (serial !== state.facetSerial) return;
@@ -1971,7 +1977,7 @@
       params.set("end", Math.ceil(range.end));
       params.set("bins", OVERVIEW_BINS);
       try {
-        const response = await fetch(`api/density?${params}`);
+        const response = await requestData(`api/density?${params}`);
         const data = await response.json();
         if (state.overview !== range || !response.ok) return;
         drawOverviewChart(data.counts);
@@ -2262,7 +2268,7 @@
   async function loadMeta() {
     clearTimeout(state.metaTimer);
     try {
-      const response = await fetch("api/meta");
+      const response = await requestData("api/meta");
       if (!response.ok) throw new Error();
       const meta = await response.json();
       state.hasMeta = true;
@@ -2292,11 +2298,12 @@
       elements.syncStatus.textContent = (lastSync
         ? `Last successful sync with Wikimedia: ${lastSync}`
         : `Not synced yet${snapshot ? ` · starter data captured ${snapshot}` : ""}`)
-        + (meta.live ? " · Wikipedia timelines and year pages load on demand" : " · Offline mode")
+        + (!meta.live ? " · Offline mode" : meta.staticSite ? " · Wikipedia year pages load on demand"
+          : " · Wikipedia timelines and year pages load on demand")
         + ` · ${meta.timelinePages} timelines and ${meta.yearPages.length.toLocaleString("en-US")} year pages saved`;
     } catch (error) {
       state.hasMeta = false;
-      elements.summary.textContent = "Could not reach the WikiTimeline server.";
+      elements.summary.textContent = window.timelineRequest ? "Could not load timeline data. Retrying…" : "Could not reach the WikiTimeline server.";
       if (!document.hidden) state.metaTimer = setTimeout(loadMeta, 15000);
     }
   }

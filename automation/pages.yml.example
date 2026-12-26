@@ -1,0 +1,34 @@
+name: Build timeline
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '28 5 * * 1'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m unittest discover -s tests -t .
+      - run: node --test tests/*.cjs
+      - name: Generate site
+        env:
+          QUEUE: ${{ vars.TIMELINE_QUEUE_URL }}
+          TIMELINE_QUEUE_TOKEN: ${{ secrets.TIMELINE_QUEUE_TOKEN }}
+        run: |
+          args=()
+          if [[ -n "$QUEUE" ]]; then args+=(--queue "$QUEUE"); fi
+          python -m wikitimeline.pages "$RUNNER_TEMP/site" --refresh "${args[@]}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site

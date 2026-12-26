@@ -959,7 +959,7 @@ button[data-action="zoom"]:hover, .list-date:hover {
   border-radius: 50%;
   background: var(--paper);
   box-shadow: 0 0 0 3px var(--paper);
-  pointer-events: none;
+  pointer-events: auto;
 }
 .event-flag {
   position: absolute;

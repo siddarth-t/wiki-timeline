@@ -43,6 +43,32 @@ function load() {
   return context;
 }
 
+test("double-click zoom requires both presses to start on empty space", () => {
+  const context = load(), { app } = context;
+  context.window.matchMedia = () => ({ matches: true });
+  Object.assign(app.state, { width: 800, viewStart: 0, viewSpan: 1000 });
+  app.attachPointerHandlers();
+  const stage = app.elements.stage;
+  function click(target) {
+    const e = { pointerId: 1, pointerType: "mouse", button: 0, clientX: 400, clientY: 50, target };
+    stage.handlers.pointerdown(e);
+    stage.handlers.pointerup({ ...e, type: "pointerup", target: stage });
+  }
+  const double = () => stage.handlers.dblclick({ target: stage, clientX: 400 });
+  click({});
+  click({});
+  double();
+  assert.equal(app.state.viewSpan, 1000);
+  click({});
+  click(stage);
+  double();
+  assert.equal(app.state.viewSpan, 1000);
+  click(stage);
+  click(stage);
+  double();
+  assert.equal(app.state.viewSpan, 400);
+});
+
 test("the four Explore views narrow from the universe to modern history", () => {
   const { app } = load();
   const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
