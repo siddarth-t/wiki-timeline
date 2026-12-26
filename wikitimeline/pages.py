@@ -128,7 +128,7 @@ def populate(db, args):
             titles = importer.parse_year_argument(args.years)
             importer.import_year_pages(client, db, titles, refresh=True)
         derive.rebuild_derived(db)
-    if args.queue:
+    if args.queue and os.environ.get("TIMELINE_QUEUE_TOKEN"):
         loader = discovery.Discovery()
         for qid in queue_ids(args.queue):
             try:
@@ -145,6 +145,7 @@ def build(args):
     if target.exists() or target.is_relative_to(ROOT):
         raise ValueError("Choose a new output directory outside the source tree")
     if args.queue:
+        args.queue = args.queue.rstrip("/")
         url = urlsplit(args.queue)
         if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
             raise ValueError("Expected an HTTPS queue URL")
@@ -167,8 +168,10 @@ def build(args):
         if args.offline:
             notice = "Search uses the bundled timeline. Live requests and sharing are disabled."
         if args.queue:
-            notice += ('</p><label><input type="checkbox" id="share-discoveries"> Share public Wikidata IDs when I load '
-                       'a subject for the shared timeline. No search text is submitted.</label><p>')
+            notice += (' This site checks Cloudflare for recent shared subjects and loads their dates from Wikidata.'
+                       '</p><label><input type="checkbox" id="share-discoveries"> Share the public Wikidata IDs of '
+                       'subjects I load with other visitors via Cloudflare. Search text stays out of the feed.</label>'
+                       '<p id="sharing-status" role="status">Sharing is off.')
         html = re.sub(r"Search text goes to this server\..*?</p>", notice + "</p>", html)
         html = html.replace('<script src="app.js">', '<script src="browser.js"></script>\n<script src="app.js">')
         (site / "index.html").write_text(html, encoding="utf-8")

@@ -2391,6 +2391,10 @@
   }
 
   function start() {
+    if (window.timelineRequest) window.addEventListener("timeline-update", () => {
+      state.loaded = null;
+      scheduleFetch(true);
+    });
     attachExplorerHandlers();
     attachPeriodHandlers();
     attachPointerHandlers();

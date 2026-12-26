@@ -28,11 +28,17 @@ The browser parser handles common dates and ranges. It resolves up to 50 additio
 
 ## Optional shared discoveries
 
-By default, new discoveries stay in the browser. The example in `sharing/` accepts public Wikidata item IDs from visitors who enable sharing in Sources & data. Wikipedia browsing history and search strings are never sent to this service. Like any HTTP service, the host receives network metadata.
+By default, new discoveries stay in the browser. On builds with `--queue`, visitors can enable sharing in Sources & data. Selecting Load dates then sends the public Wikidata item ID to Cloudflare. The ID can reveal the subject a visitor chose. The service receives network metadata, but the application sends no search strings, Wikipedia browsing history or visitor identifiers.
 
-For a future deployment, bind a Cloudflare D1 database as `DB` using `sharing/schema.sql`, configure `SITE_ORIGIN` to the exact site origin without a path or trailing slash, and set a private `TIMELINE_QUEUE_TOKEN` secret for both the worker and the build. Configure a rate limit binding named `LIMITER` before public use. Origin checks alone cannot prevent automated submissions. The worker stores only IDs, counts and timestamps. It keeps at most 1,000 items and ignores entries older than 30 days.
+Bind a Cloudflare D1 database as `DB` using `sharing/schema.sql`, configure `SITE_ORIGIN` to the exact site origin without a path or trailing slash, and configure the `LIMITER` rate limit binding. Origin checks alone cannot prevent automated submissions. The worker stores only IDs, counts and timestamps. It keeps at most 1,000 items and ignores entries older than 30 days.
 
-Pass the worker's HTTPS base URL with `--queue`. The builder requests up to 100 popular recent IDs and independently imports their dates from Wikidata. Only the public URL enters the bundle. A fresh build from the starter replaces the previous selection. Sharing takes effect after a new snapshot is published. It is neither immediate nor permanent.
+Pass the worker's HTTPS base URL with `--queue`. Visible tabs check the public feed after startup and every two minutes while below 80% of the cache budget. The feed lists 12 recent IDs and can be cached for one minute. Each check loads up to three missing subjects directly from Wikidata. Imported items stay in local storage under the normal expiration policy. Feed failures leave the existing timeline usable.
+
+Optionally set a private `TIMELINE_QUEUE_TOKEN` on both the worker and builder to import up to 100 popular subjects at build time. The runtime feed needs no token.
+
+## Publishing
+
+The workflow in `.github/workflows/pages.yml` runs its build and deployment jobs only for a push to `github-pages` whose final commit message starts with `[publish-pages] ` including the trailing space. Reserve this prefix for approved deployments. Select GitHub Actions as the Pages source and allow the branch in the github-pages environment. The workflow packages the generated site, leaving the source and database out of the artifact.
 
 `automation/pages.yml.example` is an inactive example for manual and weekly builds. It uses the optional repository variable `TIMELINE_QUEUE_URL` and secret `TIMELINE_QUEUE_TOKEN`. It tests and packages a site artifact only. There is no deployment job.
 

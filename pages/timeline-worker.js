@@ -39,6 +39,45 @@ async function initialize() {
   } catch {
     storage = null;
   }
+  if (config.queue) setTimeout(syncDiscoveries, 2000);
+}
+
+const omitIdentity = { credentials: "omit", referrerPolicy: "no-referrer" };
+
+async function syncDiscoveries() {
+  try {
+    if (hidden || used() >= BUDGET * 0.8) return;
+    const response = await fetch(config.queue + "/discoveries", { ...omitIdentity, signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return;
+    const ids = await response.json();
+    if (!Array.isArray(ids)) return;
+    let remaining = 3;
+    for (const id of new Set(ids.slice(0, 12))) {
+      if (hidden || !remaining) break;
+      if (typeof id !== "string" || !qidPattern.test(id) || catalog.subjects.has(id)) continue;
+      remaining--;
+      const page = await wiki.subject(id);
+      if (!page.events.length || catalog.subjects.has(id)) continue;
+      save([page]);
+      postMessage({ refresh: true });
+    }
+  } catch {
+    // The timeline stays usable when either provider is unavailable.
+  } finally {
+    setTimeout(syncDiscoveries, 120000);
+  }
+}
+
+async function shareSubject(qid) {
+  try {
+    const response = await fetch(config.queue + "/suggest", {
+      ...omitIdentity, method: "POST", body: qid, signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error();
+    postMessage({ notice: "Shared " + qid + " with other visitors." });
+  } catch {
+    postMessage({ notice: "Could not share " + qid + ". Its dates are still available here." });
+  }
 }
 
 function used() {
@@ -147,17 +186,12 @@ async function discover(qid, share, signal) {
   if (!config.live || !qidPattern.test(qid)) throw new Error("Cannot load this subject");
   if (!catalog.subjects.has(qid)) {
     const page = await wiki.subject(qid, signal);
-    if (page.events.length) {
-      save([page]);
-      if (share && config.queue) {
-        fetch(config.queue + "/suggest", { method: "POST", body: qid, credentials: "omit", referrerPolicy: "no-referrer" })
-          .catch(() => {});
-      }
-    }
+    if (page.events.length) save([page]);
   }
   if (cache.has(qid)) cache.get(qid).used = Date.now();
   const items = catalog.filter({ subject: qid });
   if (!items.length) return { count: 0 };
+  if (share && config.queue && !signal?.aborted) void shareSubject(qid);
   return { count: items.length, event: items.length === 1 ? items[0].id : null,
     start: Math.min(...items.map(e => e.start)), end: Math.max(...items.map(e => e.end)) };
 }

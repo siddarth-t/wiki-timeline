@@ -1,4 +1,4 @@
-// Optional Cloudflare Worker. The build is the only reader.
+// Only public Wikidata IDs leave the queue. The larger build feed is private.
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -11,9 +11,24 @@ export default {
       ).all();
       return Response.json(results.map(r => r.id), { headers: { "Cache-Control": "no-store" } });
     }
-    if (path !== "/suggest" || request.method !== "POST") return new Response(null, { status: 404 });
+    const read = path === "/discoveries" && request.method === "GET";
+    if (!read && (path !== "/suggest" || request.method !== "POST")) return new Response(null, { status: 404 });
     if (!env.SITE_ORIGIN || request.headers.get("Origin") !== env.SITE_ORIGIN) return new Response(null, { status: 403 });
     const headers = { "Access-Control-Allow-Origin": env.SITE_ORIGIN, Vary: "Origin" };
+    if (read) {
+      const cache = globalThis.caches?.default;
+      const key = new URL("/discoveries", request.url).href;
+      const cached = await cache?.match(key);
+      if (cached) return cached;
+      const { results } = await env.DB.prepare(
+        "SELECT id FROM suggestions WHERE updated >= unixepoch()-2592000 ORDER BY updated DESC, id LIMIT 12"
+      ).all();
+      const response = Response.json(results.map(row => row.id), {
+        headers: { ...headers, "Cache-Control": "public, max-age=60" }
+      });
+      if (cache) await cache.put(key, response.clone());
+      return response;
+    }
     const size = Number(request.headers.get("Content-Length"));
     if (!Number.isInteger(size) || size < 2 || size > 13) return new Response(null, { status: 400, headers });
     const id = await request.text();

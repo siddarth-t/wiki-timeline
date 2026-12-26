@@ -4,3 +4,7 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/*.log
+.wrangler/
+sharing/wrangler.toml
+.dev.vars
+node_modules/

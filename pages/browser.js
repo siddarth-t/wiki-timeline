@@ -4,7 +4,17 @@
   let id = 0;
   let failure;
   const share = document.getElementById("share-discoveries");
+  const status = document.getElementById("sharing-status");
+  if (share) {
+    const update = () => {
+      status.textContent = share.checked ? "Sharing is on. Choose Load dates to share a subject." : "Sharing is off.";
+    };
+    share.addEventListener("change", update);
+    update();
+  }
   worker.onmessage = ({ data }) => {
+    if (data.refresh) return window.dispatchEvent(new Event("timeline-update"));
+    if (data.notice && share?.checked) status.textContent = data.notice;
     const job = pending.get(data.id);
     if (!job) return;
     job.finish(data);
@@ -32,4 +42,5 @@
     worker.postMessage({ id: key, path, q: body && JSON.parse(body).q, share: !!share?.checked });
   });
   document.addEventListener("visibilitychange", () => worker.postMessage({ hidden: document.hidden }));
+  worker.postMessage({ hidden: document.hidden });
 })();
